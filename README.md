@@ -375,19 +375,30 @@ thirty, when you can see which standards were quietly moved.
 
 ## Desktop panel
 
-The CLI answers questions one command at a time. The panel puts the same data on
-one screen and gives each symptom line its own page: the score, the one-line
-verdict, how far each metric is from target, every piece of evidence as a
-clickable row, and the "why it counts / how to fix it" behind it.
+The CLI answers questions one command at a time. The panel gives every block its
+own page and spreads it out there: the ruler on the left, what this round measured
+in the middle, how far each metric is from target on the right.
+
+- **project** -- pick a folder (that is the import; a first check runs on the spot),
+  total score, the six lines, and the projects already registered in `config.json`.
+- **standard** -- the ruler itself: `AGENTS.md`, the five practices from
+  `criteria.json`, the ground rules and the numeric targets.
+- **bloat** -- rules vs measured: every rule followed by the number that broke it.
+- **drift** -- the align directory: one doc per folder, older or newer than the code
+  beside it, plus every code folder that has no doc at all.
+- **tuning** -- project goals from `.governor/goals.json`: mission, per-line targets,
+  per-metric targets -- and what to touch first.
+- **defects** -- TODOs, swallowed exceptions and backlog, counted apart.
+- **red lines** -- the list itself: what is pinned, at which level, and why.
+- **tickets** -- the pool, plus the two actions that need one sentence (new, won't fix).
+  Submit, verify and close need a claim and a regression command, so they stay in the CLI.
+- **check** -- the six lines side by side and their score history.
 
 ```bash
 pip install pyside6
 python gov.py panel            # or double-click panel.bat on Windows
 python panel.py --path D:/any/repo   # point it at another repository
 ```
-
-Eight pages: **project** (pick a folder, that is the import — a first check runs
-on the spot, then the six-line table), **S1…S6** one page each, **tickets**.
 
 It is read-only and honest about it: the panel writes no files, it shells out to
 `gov.py check --json` and reads the ticket pool through `lib/`. What you see in

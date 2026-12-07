@@ -50,6 +50,15 @@ def _rules():
             r[k] = v
     return r
 
+
+def rules():
+    """对外的一份：保洁页要显示「规则对实测」，读的必须是同一份。
+
+    另抄一遍合并逻辑就等于第二份真源——改了 config 只生效一处的那种错，
+    在这套东西里已经出过一次了。
+    """
+    return _rules()
+
 RE_MAIN_GUARD = re.compile(r'^if[ \t]+__name__[ \t]*==[ \t]*[\'"]__main__[\'"]', re.M)
 RE_ADD_PARSER = re.compile(r'\.add_parser\(')
 RE_ROUTE = re.compile(r'@\w*\.(?:route|get|post|put|delete)\(', re.M)

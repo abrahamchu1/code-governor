@@ -2,17 +2,21 @@
 # -*- coding: utf-8 -*-
 """治理器 · 桌面面板（开源版）。
 
-只认三样东西：本仓库的 gov.py、criteria/redlines、工单池。
-不 import 任何为某个具体工程写的模块——那些属于内部版，公开出去是别人的噪声。
+读法和本机那套治理器一致：一块一页，页里把东西摊开。卡片只能放一句话，
+而「凭什么这么判、尺子在哪、离目标还差多少」三样都得看得见。
 
-八页，一块一块分开：一份结论摊在自己那一页上，不在首页挤成一张卡——
-卡片只能说一句话，而「为什么扣分、扣在哪一行、差多少才达标」三样都得摊开。
-    项目  —— 选目录（就是导入）、总分、六条线各一句、红线摘要
-    S1…S6 —— 每条线一页：分数、结论、差多少、逐条证据、为什么与怎么改
-    工单  —— 池子里有什么，一条单从哪来、卡在哪
+    项目  选目录（就是导入）、总分、六条线各一句、已登记的工程
+    规范  左边是尺子本身（AGENTS.md／五原则／总则与数），右边是这一轮量出来的结果
+    膨胀  规则对实测：每一条超标规则后面跟着实测数，不是只有一句「胖了」
+    漂移  对齐目录：一份说明管一个目录，跟同目录代码比谁新，点一行看指向它的证据
+    调优  项目目标（.governor/goals.json 的使命、按线的目标分、按指标的目标值）
+    缺陷  TODO／吞异常／积压单三类分开数，逐条证据在下面
+    红线  清单本身（锁了哪些文件、哪条是硬拦），加上没被保护的枢纽
+    工单  池子里有什么、一条单从哪来、卡在哪
+    体检  六条线一行一条、分数历史、导出报告
 
 面板自己不写任何文件：体检交给 gov.py check --json，读盘只走 lib。
-所以「面板看到的」和「命令行看到的」永远是同一份东西。
+唯一例外是记一行「上次看的是哪个目录」——不给这个，重开面板就回到自己身上。
 
     python gov.py panel
     python panel.py --path D:/some/repo    对任意目录起面板
@@ -21,90 +25,30 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import datetime
 from pathlib import Path
 
 GOV = Path(__file__).resolve().parent
 sys.path.insert(0, str(GOV))
 from lib import common as C, tickets as T  # noqa: E402
-from lib.i18n import tr  # noqa: E402
+from lib import symptoms as SY  # noqa: E402
+from lib.i18n import is_en, tr  # noqa: E402
+from symptoms import s2_bloat as BLOAT  # noqa: E402
+from symptoms import thresholds as TH  # noqa: E402
 
 from PySide6.QtCore import QProcess, Qt  # noqa: E402
 from PySide6.QtGui import QFont, QKeySequence, QShortcut  # noqa: E402
-from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QLabel,  # noqa: E402
+from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout,  # noqa: E402
+                               QInputDialog, QLabel,
                                QMainWindow, QSplitter, QTabWidget, QVBoxLayout, QWidget)
 
-from panel_base import (_browser, _btn, _label, _pill_css, _plain,  # noqa: E402
-                        _table, _vline, COLOR, FAINT, MUTE, child_env)
+from panel_base import (_browser, _btn, _label, _plain, _table, _vline,  # noqa: E402
+                        COLOR, FAINT, MUTE, child_env)
+from panel_meta import (LINE_ASK, LINE_INDEX, LINE_PAGES, _docs_under,  # noqa: E402
+                        _fmt_gap, _read_last_root, _write_last_root,
+                        band_of, grade_zh, kind_label, state_label)
+from panel_pages import PageMixin  # noqa: E402
 
-
-def state_label(s):
-    return {'fixing': tr('待修', 'open'),
-            'verifying': tr('待验', 'verifying'),
-            'notaken': tr('没接管', 'unclaimed'),
-            'closed': tr('已结', 'closed'),
-            'wontfix': tr('不修', "won't fix")}.get(s, s)
-
-
-def kind_label(k):
-    return {'bug': 'Bug', 'tune': tr('调优', 'tune')}.get(k, k)
-
-
-def band_of(score):
-    """分数带：85 以上算好，70 是及格线，70 以下就该有人管了。"""
-    if score is None:
-        return 'SKIP'
-    if score >= 85:
-        return 'OK'
-    return 'WARN' if score >= 70 else 'FAIL'
-
-
-def grade_zh(score):
-    return {None: tr('还没跑', 'not run yet'), 'SKIP': tr('不适用', 'n/a'),
-            'OK': tr('健康', 'healthy'), 'WARN': tr('还行，有该动的',
-                                                    'fine, some work due'),
-            'FAIL': tr('该有人管了', 'needs attention')}[band_of(score)]
-
-
-# 六条线一页一条。s4 不打分（它是动作不是状态），但照样独占一页：
-# 「下一处先动哪里」是这份体检里最常被问的一句，藏进别的页就没人找得到。
-LINE_PAGES = (
-    ('s1', tr('规范', 'Standard'), tr('重复、啰嗦、乱命名，三样都算',
-                                      'clones, verbosity, meaningless names')),
-    ('s2', tr('膨胀', 'Bloat'), tr('文件多肥、产物占多少、每天长多少行',
-                                   'file size, artifacts, daily growth')),
-    ('s3', tr('漂移', 'Drift'), tr('文档和代码还对不对得上，谁没人管',
-                                   'docs vs code, orphan files')),
-    ('s4', tr('调优', 'Tuning'), tr('离目标还差什么、先动哪一处',
-                                    'what is missing, what to touch first')),
-    ('s5', tr('缺陷', 'Defects'), tr('吞掉的异常、留着的 TODO、积压的单',
-                                     'swallowed errors, TODO debt, backlog')),
-    ('s6', tr('红线', 'Red lines'), tr('哪些文件锁着、有没有人绕过去',
-                                       'pinned files and whether anyone went around')),
-)
-
-LINE_ASK = {sid: ask for sid, _name, ask in LINE_PAGES}
-LINE_NAMES = {sid: name for sid, name, _ask in LINE_PAGES}
-LINE_INDEX = {sid: i + 1 for i, (sid, _n, _a) in enumerate(LINE_PAGES)}
-
-
-def _last_root_path():
-    return C.STATE_DIR / 'panel_last_root.txt'
-
-
-def _read_last_root():
-    """上次用哪个目录。不给的话面板每次都回到自己身上，和打开一份别人的仓库没两样。"""
-    try:
-        return _last_root_path().read_text(encoding='utf-8').strip()
-    except OSError:
-        return ''
-
-
-def _write_last_root(root):
-    try:
-        _last_root_path().parent.mkdir(parents=True, exist_ok=True)
-        _last_root_path().write_text(root, encoding='utf-8', newline='\n')
-    except OSError:
-        pass
 
 
 APP_QSS = """
@@ -173,7 +117,8 @@ def apply_theme(app):
         pass
 
 
-class Panel(QMainWindow):
+
+class Panel(PageMixin, QMainWindow):
     """主窗口。一页一个方法，控件引用都挂在 self 上。"""
 
     def __init__(self, root=None):
@@ -186,8 +131,9 @@ class Panel(QMainWindow):
         # 每条线的证据原始条目：表格里放的是文本，点一行要回到 why/fix。
         self._ev = {}
         self.lp = {}
+        self._docs = []           # 对齐目录的行
         self.setWindowTitle(tr('治理器', 'code-governor'))
-        self.resize(1240, 820)
+        self.resize(1340, 860)
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -197,8 +143,6 @@ class Panel(QMainWindow):
         outer.addLayout(self._top_bar())
         outer.addWidget(self._body(), 1)
 
-        self.btn_check.clicked.connect(self.run_check)
-        self.btn_html.clicked.connect(self.run_html)
         QShortcut(QKeySequence('F5'), self, activated=self.run_check)
         self.log.setHtml(f'<p style="color:{FAINT}">'
                          + tr('子进程的输出落在这里。面板不写任何文件。',
@@ -235,6 +179,8 @@ class Panel(QMainWindow):
                                 'gov.py check --html: a standalone HTML report'))
         top.addWidget(self.btn_check)
         top.addWidget(self.btn_html)
+        self.btn_check.clicked.connect(self.run_check)
+        self.btn_html.clicked.connect(self.run_html)
         return top
 
     def _body(self):
@@ -244,6 +190,7 @@ class Panel(QMainWindow):
         for sid, name, _ask in LINE_PAGES:
             self.tabs.addTab(self._page_line(sid, name), name)
         self.tabs.addTab(self._page_tickets(), tr('工单', 'tickets'))
+        self.tabs.addTab(self._page_check(), tr('体检', 'check'))
         split.addWidget(self.tabs)
 
         # 底部输出：子进程说了什么，原样落在这里
@@ -259,201 +206,22 @@ class Panel(QMainWindow):
             'font-size:12px;color:#2C2C2A;}')
         lv.addWidget(self.log, 1)
         split.addWidget(logwrap)
-        split.setSizes([620, 130])
+        split.setSizes([690, 110])
         return split
 
     # -------------------------------------------------------------- 项目页
-    def _page_project(self):
-        """入口页：选目录就是导入，跑一次就是初次体检。"""
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 8, 0, 0)
-        lay.setSpacing(10)
-
-        bar = QHBoxLayout()
-        bar.setSpacing(6)
-        bar.addWidget(_label(tr('要体检哪个目录', 'which folder to check'), MUTE, 12))
-        self.root_lb = QLabel('')
-        self.root_lb.setStyleSheet(f'font-size:12px;color:{MUTE};')
-        self.root_lb.setWordWrap(False)
-        self.root_lb.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        bar.addWidget(self.root_lb, 1)
-        self.btn_pick = _btn(tr('选择目录…', 'choose folder…'),
-                             tr('选一个目录就是把它导进来：选完立刻跑一次初次体检',
-                                'picking a folder is importing it: a first check runs right away'))
-        self.btn_first = _btn(tr('初次体检', 'first check'),
-                              tr('对上面这个目录跑六条症状线。只读。',
-                                 'run all six lines on that folder. Read-only.'))
-        self.btn_first.setObjectName('primary')
-        bar.addWidget(self.btn_pick)
-        bar.addWidget(self.btn_first)
-        lay.addLayout(bar)
-
-        head = QHBoxLayout()
-        head.setSpacing(12)
-        self.big = QLabel('—')
-        bf = QFont('Microsoft YaHei', 38)
-        bf.setBold(True)
-        self.big.setFont(bf)
-        head.addWidget(self.big)
-        col = QVBoxLayout()
-        col.setSpacing(2)
-        self.grade = QLabel(tr('还没跑过体检', 'no check yet'))
-        self.grade.setStyleSheet('font-size:14px;color:#2C2C2A;font-weight:600;')
-        self.age = QLabel(tr('点右上角「跑体检」，或这一页的「初次体检」',
-                             'press “run check” at the top right, or “first check” here'))
-        self.age.setStyleSheet(f'font-size:11.5px;color:{FAINT};')
-        col.addWidget(self.grade)
-        col.addWidget(self.age)
-        head.addLayout(col)
-        head.addStretch(1)
-        self.red_sum = _label('', MUTE, 12.5)
-        self.red_sum.setWordWrap(False)       # 摘要换行就没人读了
-        head.addWidget(self.red_sum)
-        lay.addLayout(head)
-
-        # 六条线一行一条站这里，点名字进那一页；这一页不再重复它们的正文。
-        self.line_nav = QLabel('')
-        self.line_nav.setTextFormat(Qt.RichText)
-        self.line_nav.linkActivated.connect(self.goto_page)
-        self.line_nav.setStyleSheet(f'font-size:13px;color:{MUTE};')
-        lay.addWidget(self.line_nav)
-
-        self.proj_note = QLabel('')
-        self.proj_note.setWordWrap(True)
-        self.proj_note.setStyleSheet(f'font-size:12px;color:{MUTE};')
-        lay.addWidget(self.proj_note)
-
-        # 六条线一张总表：这一页给「哪条线有事」，每页给「具体在哪一行」。
-        # 双击一行进那条线的页——比在标签条上数第几页快。
-        lay.addWidget(_label(tr('六条线（双击一行进那一页）', 'the six lines (double-click a row)'),
-                             FAINT, 11.5, bold=True))
-        self.ltable = _table([tr('线', 'line'), tr('分', 'score'),
-                              tr('一句话', 'in one line'), tr('证据', 'evidence')],
-                             [96, 56, 620, 70], stretch=2)
-        self.ltable.doubleClicked.connect(self._goto_row)
-        lay.addWidget(self.ltable, 1)
-
-        lay.addWidget(_label(tr(
-            '体检只读不写：它扫一遍、打个分，不改你任何一个字节。\n'
-            '一条线一页：分数、结论、差多少、逐条证据，还有「为什么算问题／怎么改」。',
-            'A check only reads: it scans, scores, and changes nothing.\n'
-            'One line per page: the score, the verdict, the gap, the evidence, '
-            'and why it counts plus how to fix it.'), FAINT, 12))
-        self.btn_pick.clicked.connect(self.pick_root)
-        self.btn_first.clicked.connect(self.run_check)
-        return page
-
-    # ------------------------------------------------------------ 一条线一页
-    def _page_line(self, sid, name):
-        """一条症状线一页：分数头 + 结论 + 证据（左） + 差距（右）。"""
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 8, 0, 0)
-        lay.setSpacing(8)
-
-        head = QHBoxLayout()
-        head.setSpacing(12)
-        score = QLabel('—')
-        sf = QFont('Microsoft YaHei', 30)
-        sf.setBold(True)
-        score.setFont(sf)
-        score.setStyleSheet('color:#8A887F;')
-        head.addWidget(score)
-        col = QVBoxLayout()
-        col.setSpacing(1)
-        title = QLabel(f'{sid.upper()} {name}')
-        tf = QFont('Microsoft YaHei', 14)
-        tf.setBold(True)
-        title.setFont(tf)
-        ask = _label(LINE_ASK[sid], FAINT, 11.5)
-        ask.setWordWrap(False)        # 一句副标题折成两行就不像副标题了
-        col.addWidget(title)
-        col.addWidget(ask)
-        head.addLayout(col)
-        head.addStretch(1)
-        lay.addLayout(head)
-
-        summary = QLabel(tr('这一轮还没跑。点右上角「跑体检」。',
-                            'not run yet. Press “run check” at the top right.'))
-        summary.setWordWrap(True)
-        summary.setStyleSheet('font-size:12.5px;color:#2C2C2A;')
-        lay.addWidget(summary)
-
-        hs = QSplitter(Qt.Horizontal)
-        left = QWidget()
-        ll = QVBoxLayout(left)
-        ll.setContentsMargins(0, 0, 0, 0)
-        ll.setSpacing(6)
-        ll.addWidget(_label(
-            tr('建议：一条一行，点一行看依据与怎么验', 'suggestions: click one for why and how to verify')
-            if sid == 's4' else
-            tr('证据：一条一行，点一行看为什么与怎么改',
-               'evidence: one per row, click one for why and how'),
-            FAINT, 11.5, bold=True))
-        etable = _table([tr('证据', 'evidence'), tr('位置', 'where')], [430, 220],
-                        stretch=0)
-        ll.addWidget(etable, 2)
-        detail = _browser()
-        detail.setHtml(f'<p style="color:{FAINT}">'
-                       + tr('点上面一行看详细。', 'Pick a row above.') + '</p>')
-        ll.addWidget(detail, 1)
-        hs.addWidget(left)
-
-        gw = QWidget()
-        gl = QVBoxLayout(gw)
-        gl.setContentsMargins(0, 0, 0, 0)
-        gl.setSpacing(6)
-        gl.addWidget(_label(tr('离达标还差多少', 'distance to target'), FAINT, 11.5, bold=True))
-        gtable = _table([tr('指标', 'metric'), tr('现在', 'now'),
-                         tr('目标', 'target'), tr('状态', 'state')],
-                        [150, 78, 78, 60], stretch=0)
-        gl.addWidget(gtable, 1)
-        hs.addWidget(gw)
-        hs.setSizes([700, 400])
-        lay.addWidget(hs, 1)
-
-        etable.itemSelectionChanged.connect(lambda s=sid: self._show_evidence(s))
-        self.lp[sid] = {'score': score, 'summary': summary, 'ev': etable,
-                        'detail': detail, 'gap': gtable, 'title': title}
-        return page
-
-    # ------------------------------------------------------------ 工单页
-    def _page_tickets(self):
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 8, 0, 0)
-        lay.setSpacing(6)
-
-        bar = QHBoxLayout()
-        self.tk_note = _label('', MUTE, 12.5)
-        bar.addWidget(self.tk_note)
-        bar.addStretch(1)
-        self.btn_file = _btn(tr('把发现落成工单', 'file findings as tickets'),
-                             tr('gov.py check <目录> --to-ticket：池里已有的同类不再建',
-                                'gov.py check <dir> --to-ticket; duplicates stay out'))
-        bar.addWidget(self.btn_file)
-        lay.addLayout(bar)
-
-        vs = QSplitter(Qt.Vertical)
-        self.ttable = _table([tr('编号', 'id'), tr('类', 'kind'), tr('标题', 'title'),
-                              tr('状态', 'state'), tr('严重度', 'severity'),
-                              tr('开了多久', 'age')],
-                             [76, 46, 420, 76, 66, 82], stretch=2)
-        vs.addWidget(self.ttable)
-        self.tdetail = _browser()
-        vs.addWidget(self.tdetail)
-        vs.setSizes([380, 220])
-        lay.addWidget(vs, 1)
-        self.ttable.itemSelectionChanged.connect(self._show_ticket)
-        self.btn_file.clicked.connect(self.file_findings)
-        return page
 
     # ------------------------------------------------------------- 取数
     def refresh(self):
-        """重读工单池与红线。体检结果不跟着刷——那个要跑子进程。"""
+        """重读工单池、红线、规范原文与对齐目录。体检结果不跟着刷——那个要跑子进程。"""
         self._load_redlines()
-        self._load_tickets()
+        self._fill_tickets()
+        self._load_registry()
+        self._fill_standard()
+        self._docs = _docs_under(self.root)
+        self._fill_docs()
+        if self.report:
+            self._fill_check(self.report)
 
     def _show_root(self):
         self.path_lb.setText(Path(self.root).name or self.root)
@@ -477,41 +245,112 @@ class Panel(QMainWindow):
         else:
             self.red_sum.setText(tr('红线清单是空的：gov.py redline add 先加几条',
                                     'the red-line list is empty: gov.py redline add'))
+        self._fill_redline(groups)
 
-    def _load_tickets(self):
-        d = T.load()
-        rows = d.get('tickets') or []
-        cnt = {'fixing': 0, 'verifying': 0, 'notaken': 0, 'closed': 0, 'wontfix': 0}
-        for t in rows:
-            s = t.get('state') or 'fixing'
-            cnt[s] = cnt.get(s, 0) + 1
-        summary = tr('工单池：待修 %d　待验 %d　没接管 %d　已结 %d',
-                     'tickets: open %d　verifying %d　unclaimed %d　closed %d') % (
-            cnt['fixing'], cnt['verifying'], cnt['notaken'],
-            cnt['closed'] + cnt['wontfix'])
-        self.tk_note.setText(summary)
-        self.ttable.setRowCount(len(rows))
-        for i, t in enumerate(rows):
-            cells = [(t.get('id') or '', '#2C2C2A'),
-                     (kind_label(t.get('kind') or ''), MUTE),
-                     (t.get('title') or '', '#2C2C2A'),
-                     (state_label(t.get('state') or ''), MUTE),
-                     (t.get('severity') or '', MUTE),
-                     ((t.get('opened_at') or '')[:10], FAINT)]
+    def _load_registry(self):
+        """config.json 的 targets：这台机器上治理器在看哪几个地方。"""
+        cfg = C.load_json(C.CONFIG_PATH, {}) or {}
+        targets = cfg.get('targets') or {}
+        rows = [(v.get('label') or k, v.get('root') or '', v.get('stage') or '—',
+                 v.get('goal') or '') for k, v in targets.items()]
+        t = self.reg_table
+        t.clearSpans()
+        t.setRowCount(max(len(rows), 1))
+        if not rows:
+            it = _plain(tr('没有 config.json：这一页只管上面那一个目录。'
+                           '要登记多个工程，抄 config.example.json 成 config.json 再改 targets。',
+                           'no config.json: this page only covers the folder above. '
+                           'Copy config.example.json to config.json and edit targets.'))
+            t.setItem(0, 0, it)
+            t.setSpan(0, 0, 1, 4)
+            t.setRowHeight(0, 40)
+            return
+        for i, (label, root, stage, goal) in enumerate(rows):
+            cells = [(label, '#2C2C2A'), (root, MUTE), (stage, FAINT), (goal, MUTE)]
             for j, (text, col) in enumerate(cells):
                 it = _plain(text, col)
-                if j == 0:
-                    it.setData(Qt.UserRole, t.get('id'))
-                self.ttable.setItem(i, j, it)
-            self.ttable.setRowHeight(i, 30)
-        if not rows:
-            self.ttable.setRowCount(1)
-            it = _plain(tr('池子是空的：体检发现的问题可以「把发现落成工单」',
-                           'empty: use “file findings as tickets”'))
-            it.setTextAlignment(Qt.AlignCenter)
-            self.ttable.setItem(0, 2, it)
-            self.ttable.setRowHeight(0, 42)
+                it.setData(Qt.UserRole, root)
+                it.setToolTip(root)
+                t.setItem(i, j, it)
+            t.setRowHeight(i, 30)
 
+    def _fill_standard(self):
+        """规范页左边：原文、五原则、总则与数。三样都是「尺子」，不是结论。"""
+        base = Path(self.root)
+        pref = ('AGENTS.md', 'AGENTS.zh-CN.md') if is_en() else ('AGENTS.zh-CN.md', 'AGENTS.md')
+        doc = next((base / n for n in pref if (base / n).is_file()), None)
+        if doc:
+            try:
+                self.std_doc.setMarkdown(doc.read_text(encoding='utf-8', errors='replace'))
+                self.std_doc.setToolTip(
+                    str(doc).replace('\\', '/') + '　·　'
+                    + datetime.fromtimestamp(doc.stat().st_mtime).strftime('%Y-%m-%d %H:%M'))
+            except OSError:
+                self.std_doc.setPlainText(tr('这份 AGENTS.md 读不出来。',
+                                             'this AGENTS.md cannot be read.'))
+        else:
+            self.std_doc.setHtml(
+                f'<p style="color:{COLOR["FAIL"]}">'
+                + tr('这个目录下没有 AGENTS.md。',
+                     'no AGENTS.md under this folder.') + '</p>'
+                f'<p style="color:{MUTE}">'
+                + tr('规范原文是给人看的，工具不替它生成。要一份起点：<code>gov.py brief --agents</code>。',
+                     'The standard text is written by a person; the tool does not invent it. '
+                     'For a starting point: <code>gov.py brief --agents</code>.')
+                + '</p>')
+
+        crit = C.load_json(C.CRITERIA_PATH, {}) or {}
+        prac = ((crit.get('practices') or {}).get('items') or [])
+        parts = ['<p style="color:%s;margin:0 0 8px 0">%s</p>'
+                 % (MUTE, tr('工程规范。五条做事方式，审计按这五条看代码，不按个人喜好。',
+                             'Engineering practices: five ways of working. Audits read code '
+                             'against these, not against taste.'))]
+        for i, it in enumerate(prac, 1):
+            parts.append(f'<p style="margin:8px 0 2px 0"><b>{i}. {it.get("name") or ""}</b>'
+                         f'　<span style="color:{MUTE}">{it.get("text") or ""}</span></p>')
+            if it.get('how'):
+                parts.append(f'<p style="color:{FAINT};font-size:11.5px;margin:0 0 0 14px">'
+                             + tr('怎么算做到：', 'how it is met: ')
+                             + f'{it["how"]}</p>')
+        if not prac:
+            parts.append(f'<p style="color:{COLOR["WARN"]}">'
+                         + tr('criteria.json 里没有 practices 段：规范还没写。',
+                              'no practices section in criteria.json: the standard is unwritten.')
+                         + '</p>')
+        self.std_prac.setHtml(''.join(parts))
+
+        rules = crit.get('total_rules') or []
+        parts = ['<p style="color:%s;margin:0 0 8px 0">%s</p>'
+                 % (MUTE, tr('总则：治理器自己不越过的那几条。判据不给官员出结论，只是底线。',
+                             'The ground rules the governor will not cross. '
+                             'Criteria do not make decisions; they are the floor.'))]
+        for r in rules:
+            parts.append(f'<p style="margin:8px 0 2px 0"><b>{r.get("id") or ""}</b>'
+                         f'　{r.get("text") or ""}</p>')
+            if r.get('how'):
+                parts.append(f'<p style="color:{FAINT};font-size:11.5px;margin:0 0 0 14px">'
+                             + tr('怎么判：', 'how it is judged: ') + f'{r["how"]}</p>')
+        parts.append(f'<p style="margin:14px 0 4px 0"><b>'
+                     + tr('数字尺子（达标线 → 0 分线）', 'the numbers (target → zero)')
+                     + '</b></p>')
+        parts.append('<table cellspacing="0" cellpadding="4" width="100%" '
+                     'style="font-size:12px">')
+        for key, label in (('s1_dup', tr('重复率', 'duplication')),
+                           ('s1_style', tr('简洁问题／千行', 'style issues per 1k lines')),
+                           ('s1_name', tr('有命名问题的文件占比', 'files with naming issues')),
+                           ('s3_cover', tr('文档覆盖率', 'doc coverage')),
+                           ('s3_orphan', tr('孤儿文件占比', 'orphan ratio')),
+                           ('s5_todo', tr('TODO／千行', 'TODOs per 1k lines'))):
+            tgt, floor = TH.curve(key)
+            parts.append(f'<tr><td style="border-bottom:1px solid #F1EFE8">{label}</td>'
+                         f'<td width="70" style="border-bottom:1px solid #F1EFE8;'
+                         f'color:{COLOR["OK"]}">{tgt:g}</td>'
+                         f'<td width="70" style="border-bottom:1px solid #F1EFE8;'
+                         f'color:{COLOR["FAIL"]}">{floor:g}</td></tr>')
+        parts.append('</table>')
+        self.std_rules.setHtml(''.join(parts))
+
+    # ------------------------------------------------------------ 填表
     def _fill_project(self, rep):
         score = rep.get('score')
         lv = band_of(score)
@@ -559,6 +398,7 @@ class Panel(QMainWindow):
                              'evidence': [], 'gaps': []})
         self._fill_nav(seen)
         self._fill_line_table(seen, rep.get('tune') or {})
+        self._fill_check(rep)
 
     def _fill_line_table(self, seen, tune):
         """项目页的总表：六行，一行一条线。s4 没有分数，用建议条数代替。"""
@@ -583,6 +423,8 @@ class Panel(QMainWindow):
             for j, (val, col) in enumerate(cells):
                 it = _plain(val, col)
                 it.setData(Qt.UserRole, sid)
+                if j == 2:
+                    it.setToolTip(text)
                 self.ltable.setItem(i, j, it)
             self.ltable.setRowHeight(i, 30)
             self._line_rows.append(sid)
@@ -592,6 +434,21 @@ class Panel(QMainWindow):
         rows = getattr(self, '_line_rows', [])
         if 0 <= row < len(rows):
             self.goto_page(rows[row])
+
+    def _goto_registry(self, index):
+        it = self.reg_table.item(index.row(), 0)
+        root = it.data(Qt.UserRole) if it else ''
+        if not root:
+            return
+        # 登记过的目录不在盘上时说一句：静默什么都不做，人会以为双击坏了。
+        if not Path(root).is_dir():
+            self.log.append(f'<p style="color:{COLOR["FAIL"]}">'
+                            + tr('%s 不在盘上，切不过去。', '%s is not on disk.')
+                            % root.replace('<', '&lt;') + '</p>')
+            return
+        if Path(root).resolve() != Path(self.root).resolve():
+            self.set_root(root)
+            self.run_check()
 
     def _fill_line(self, ln):
         w = self.lp.get(ln.get('id'))
@@ -604,6 +461,22 @@ class Panel(QMainWindow):
         w['summary'].setText(ln.get('summary') or ln.get('ask') or '')
         self._fill_gaps(w['gap'], ln)
         self._fill_evidence(w['ev'], ln)
+        self._fill_extra(ln)
+        w['ev_label'].setText(
+            tr('建议：一条一行，点一行看依据与怎么验', 'suggestions: click one for why and how')
+            if ln.get('id') == 's4' else
+            tr('证据：一条一行，点一行看为什么与怎么改', 'evidence: click one for why and how'))
+
+    def _fill_extra(self, ln):
+        sid = ln.get('id')
+        if sid == 's2':
+            self._fill_bloat(ln)
+        elif sid == 's3':
+            self._fill_docs()
+        elif sid == 's5':
+            self._fill_defects(ln)
+        elif sid == 's6':
+            self._fill_redline(C.load_json(C.REDLINES_PATH, {}).get('groups') or {})
 
     def _fill_gaps(self, table, ln):
         gaps = ln.get('gaps') or []
@@ -626,7 +499,7 @@ class Panel(QMainWindow):
             table.setRowHeight(0, 40)
 
     def _fill_evidence(self, table, ln):
-        rows = self._ev_all(ln.get('evidence') or [])
+        rows = [e for e in (ln.get('evidence') or []) if isinstance(e, dict)]
         self._ev[ln.get('id')] = rows
         table.setRowCount(len(rows))
         for i, ev in enumerate(rows):
@@ -637,6 +510,8 @@ class Panel(QMainWindow):
                                              (where, FAINT)]):
                 it = _plain(text, col)
                 it.setData(Qt.UserRole, i)
+                # 列宽有限，长句会被省略号吃掉；鼠标停上去要能看到整句。
+                it.setToolTip(text if j == 0 else where)
                 table.setItem(i, j, it)
             table.setRowHeight(i, 28)
         if not rows:
@@ -646,10 +521,6 @@ class Panel(QMainWindow):
             it.setTextAlignment(Qt.AlignCenter)
             table.setItem(0, 0, it)
             table.setRowHeight(0, 40)
-
-    @staticmethod
-    def _ev_all(items):
-        return [e for e in items if isinstance(e, dict)]
 
     def _fill_nav(self, seen):
         """六条线一行一条：名字 + 分数，点了进那一页。没跑过的也列出来。"""
@@ -666,8 +537,280 @@ class Panel(QMainWindow):
                         f'text-decoration:none">{name} {text}</a>')
         self.line_nav.setText('<span style="color:#C4C0B4">　·　</span>'.join(segs))
 
+    # ------------------------------------------------------- 每条线左边那块
+    def _fill_bloat(self, ln):
+        """膨胀：每条规则后面跟着实测数。只报「胖了」等于没说胖在哪。"""
+        m = ln.get('metrics') or {}
+        rules = BLOAT.rules()
+        rows = []
+        if 'fat_files' in m:
+            rows.append((tr('单文件行数上限', 'file size cap'), rules.get('fat_file_lines'),
+                         tr('%d 个文件超标', '%d over') % m['fat_files'],
+                         not m['fat_files']))
+        if 'huge_files' in m:
+            rows.append((tr('特大数据文件', 'huge files'), rules.get('huge_file_lines'),
+                         tr('%d 个', '%d') % m['huge_files'], not m['huge_files']))
+        if m.get('lines_per_feature') is not None:
+            lim = rules.get('lines_per_feature')
+            rows.append((tr('每功能行数', 'lines per feature'), lim,
+                         _fmt_gap(m['lines_per_feature']),
+                         lim is None or m['lines_per_feature'] <= lim))
+        if m.get('artifact_ratio') is not None:
+            lim = rules.get('artifact_ratio')
+            rows.append((tr('产物占比', 'artifact ratio'), lim,
+                         _fmt_gap(m['artifact_ratio']),
+                         lim is None or m['artifact_ratio'] <= lim))
+        if m.get('per_day') is not None:
+            lim = rules.get('daily_add_lines')
+            rows.append((tr('每天净增行', 'lines added per day'), lim,
+                         '%+.0f' % m['per_day'],
+                         lim is None or m['per_day'] <= lim))
+        if 'code_lines' in m:
+            rows.append((tr('代码总量', 'code volume'), tr('不限', 'no cap'),
+                         tr('%d 行 / %d 个文件', '%d lines / %d files')
+                         % (m['code_lines'], m.get('code_files') or 0), True))
+        t = self.bl_table
+        t.clearSpans()
+        t.setRowCount(max(len(rows), 1))
+        if not rows:
+            t.setItem(0, 0, _plain(tr('这一轮没有膨胀数据。', 'no bloat numbers this round.')))
+            t.setSpan(0, 0, 1, 4)
+            t.setRowHeight(0, 40)
+            return
+        for i, (rule, lim, now, ok) in enumerate(rows):
+            cells = [(rule, '#2C2C2A'), (_fmt_gap(lim), MUTE), (now, '#2C2C2A'),
+                     (tr('达标', 'ok') if ok else tr('超标', 'over'),
+                      COLOR.get('OK' if ok else 'FAIL', MUTE))]
+            for j, (text, col) in enumerate(cells):
+                t.setItem(i, j, _plain(text, col))
+            t.setRowHeight(i, 28)
+
+    def _fill_docs(self):
+        """对齐目录：每份说明一行，判决只看「说明是不是比同目录代码旧」。"""
+        t = self.al_table
+        docs = self._docs
+        stale = [d for d in docs if d['stale']]
+        nod = [d for d in docs if d['kind'] == 'dir']
+        self.al_note.setText(
+            tr('对齐目录：%d 份说明，%d 份比同目录代码旧；另外 %d 个代码目录没有说明',
+               'align directory: %d docs, %d older than their code; '
+               '%d code folders have none')
+            % (len(docs) - len(nod), len(stale), len(nod)))
+        t.clearSpans()
+        t.setRowCount(max(len(docs), 1))
+        if not docs:
+            it = _plain(tr('这个目录里没有 .md 说明，也没有代码目录可对。',
+                           'no .md and no code folder to compare here.'))
+            t.setItem(0, 0, it)
+            t.setSpan(0, 0, 1, 5)
+            t.setRowHeight(0, 40)
+            return
+        for i, d in enumerate(docs):
+            if d['kind'] == 'dir':
+                lv = 'WARN'
+                verdict = tr('缺说明', 'no doc')
+            else:
+                lv = 'FAIL' if d['stale'] else ('SKIP' if not d['code'] else 'OK')
+                verdict = (tr('没跟上', 'behind') if d['stale']
+                           else (tr('只说明', 'doc only') if not d['code']
+                                 else tr('一致', 'in step')))
+            cells = [(d['rel'], '#2C2C2A'), (d['purpose'] or d['title'], MUTE),
+                     (str(d['code']), FAINT), (d['short'], FAINT),
+                     (verdict, COLOR.get(lv, FAINT))]
+            for j, (text, col) in enumerate(cells):
+                it = _plain(text, col)
+                it.setData(Qt.UserRole, i)
+                it.setToolTip(d['rel'])
+                t.setItem(i, j, it)
+            t.setRowHeight(i, 28)
+        if t.currentRow() < 0 and docs:
+            t.selectRow(0)
+            self._show_doc()
+
+    def _show_doc(self):
+        row = self.al_table.currentRow()
+        if row < 0 or row >= len(self._docs):
+            return
+        d = self._docs[row]
+        ev = [e for e in (self._ev.get('s3') or [])
+              if (e.get('path') or '').rsplit('/', 1)[0] == d['dir']]
+        head = d['rel']
+        parts = [f'<p style="font-size:14px;font-weight:600;margin:0 0 2px 0">{head}</p>',
+                 f'<p style="color:{MUTE};margin:0 0 6px 0">{d["title"]}'
+                 + (f'　·　{d["at"]}' if d['kind'] == 'doc' else '')
+                 + '　·　' + tr('%d 个代码文件', '%d code files') % d['code'] + '</p>']
+        if d['kind'] == 'dir':
+            parts.append(f'<p style="color:{COLOR["WARN"]};margin:0 0 8px 0">'
+                         + tr('这个目录有代码、没有说明。一份说明管一个目录，'
+                              '缺的那份就是漂移线在扣的那一分。',
+                              'this folder has code but no doc. One doc per folder; '
+                              'the missing one is what drift charges for.')
+                         + '</p>')
+        if d['purpose']:
+            parts.append(f'<p style="margin:0 0 8px 0">{d["purpose"]}</p>')
+        if ev:
+            parts.append(f'<p style="font-weight:600;margin:8px 0 4px 0">'
+                         + tr('这一轮指向这个目录的证据', 'evidence pointing at this folder')
+                         + f'（{len(ev)}）</p>')
+            for e in ev[:8]:
+                parts.append(f'<p style="margin:0 0 4px 0;font-size:12px">· {e.get("text") or ""}'
+                             f'<span style="color:{FAINT}">　{e.get("path") or ""}</span></p>')
+        else:
+            parts.append(f'<p style="color:{COLOR["OK"]};margin:8px 0 0 0">'
+                         + tr('漂移线这一轮没有指向这个目录的条目。',
+                              'drift found nothing in this folder this round.')
+                         + '</p>')
+        self.lp['s3']['detail'].setHtml(''.join(parts))
+
+    def _fill_defects(self, ln):
+        """缺陷：三类分开数。混成一个「缺陷数」，看的人不知道该先修哪一种。"""
+        m = ln.get('metrics') or {}
+        tgt = {'todo': TH.curve('s5_todo')[0], 'swallow': TH.curve('s5_swallow')[0],
+               'debt': TH.curve('s5_debt')[0]}
+        rows = [
+            (tr('TODO／千行', 'TODOs per 1k lines'), _fmt_gap(m.get('todo_density')),
+             '%g' % tgt['todo'], (m.get('todo_density') or 0) <= tgt['todo']),
+            (tr('吞掉的异常／千行', 'swallowed per 1k lines'), _fmt_gap(m.get('swallow_density')),
+             '%g' % tgt['swallow'], (m.get('swallow_density') or 0) <= tgt['swallow']),
+            (tr('积压的单（超期加权）', 'backlog (stale-weighted)'), str(m.get('stale', 0)),
+             '%g' % tgt['debt'], (m.get('stale') or 0) <= tgt['debt']),
+            (tr('未结单总数', 'open tickets'),
+             tr('%d 条 · Bug %d／调优 %d', '%d · bug %d / tune %d')
+             % (m.get('open', 0), m.get('bug_open', 0), m.get('tune_open', 0)),
+             '—', None),
+            (tr('最老的 TODO', 'oldest TODO'),
+             tr('%d 天', '%d days') % (m.get('todo_oldest_days') or 0), '—', None),
+        ]
+        t = self.df_table
+        t.setRowCount(len(rows))
+        for i, (kind, now, target, ok) in enumerate(rows):
+            verdict = ('—' if ok is None else (tr('达标', 'ok') if ok else tr('超标', 'over')))
+            col = FAINT if ok is None else COLOR.get('OK' if ok else 'FAIL', MUTE)
+            cells = [(kind, '#2C2C2A'), (now, MUTE), (target, FAINT), (verdict, col)]
+            for j, (text, tone) in enumerate(cells):
+                t.setItem(i, j, _plain(text, tone))
+            t.setRowHeight(i, 30)
+
+    def _fill_redline(self, groups):
+        """红线清单本身：锁了哪些文件、哪条是硬拦。清单空着不是「无需保护」，是「还没锁」。"""
+        rows = []
+        for key, g in groups.items():
+            for d in (g.get('deny') or []):
+                rows.append({'group': g.get('label') or key,
+                             'item': d.get('label') or d.get('id') or '',
+                             'level': d.get('level') or 'advisory',
+                             'paths': d.get('paths') or [], 'why': d.get('why') or ''})
+        self._rl_rows = rows
+        t = self.rl_table
+        t.clearSpans()
+        t.setRowCount(max(len(rows), 1))
+        if not rows:
+            it = _plain(tr('清单是空的。空着不是「无需保护」，是「还没锁」——'
+                           '先跑 gov.py init 封基线，再 redline add 加条目。',
+                           'the list is empty. Empty means unpinned, not safe: '
+                           'run gov.py init, then redline add.'))
+            t.setItem(0, 0, it)
+            t.setSpan(0, 0, 1, 4)
+            t.setRowHeight(0, 40)
+            self.rl_detail.setHtml(f'<p style="color:{FAINT}">'
+                                   + tr('清单空着，这一页就没有可看的条目。',
+                                        'the list is empty; nothing to show here.')
+                                   + '</p>')
+            return
+        prev = None
+        for i, r in enumerate(rows):
+            hard = r['level'] == 'absolute'
+            # 同一组的名字只在第一行写一次：七行都印「治理器核心」等于七行都一样。
+            group = r['group'] if r['group'] != prev else ''
+            prev = r['group']
+            cells = [(group, MUTE), (r['item'], '#2C2C2A'),
+                     (tr('硬拦', 'hard') if hard else tr('只报', 'advisory'),
+                      COLOR['FAIL'] if hard else '#BA7517'),
+                     (str(len(r['paths'])), FAINT)]
+            for j, (text, col) in enumerate(cells):
+                it = _plain(text, col)
+                it.setToolTip('\n'.join(r['paths']))
+                t.setItem(i, j, it)
+            t.setRowHeight(i, 28)
+        if t.currentRow() < 0:
+            t.selectRow(0)
+            self._show_redline()
+
+    def _show_redline(self):
+        row = self.rl_table.currentRow()
+        rows = getattr(self, '_rl_rows', [])
+        if row < 0 or row >= len(rows):
+            return
+        r = rows[row]
+        hard = r['level'] == 'absolute'
+        parts = [f'<p style="font-size:14px;font-weight:600;margin:0 0 2px 0">{r["item"]}</p>',
+                 f'<p style="color:{MUTE};margin:0 0 6px 0">{r["group"]}　·　'
+                 + (tr('绝对：改动即停', 'absolute: a change stops the line') if hard
+                    else tr('只报不拦', 'advisory: reported, not blocked'))
+                 + f'　·　{len(r["paths"])} ' + tr('个文件', 'files') + '</p>']
+        if r['why']:
+            parts.append(f'<p style="margin:0 0 8px 0">'
+                         + tr('为什么锁：', 'why it is pinned: ') + f'{r["why"]}</p>')
+        for p in r['paths'][:12]:
+            parts.append(f'<p style="margin:0 0 2px 0;font-size:12px;color:{FAINT}">· {p}</p>')
+        self.rl_detail.setHtml(''.join(parts))
+
+    def _fill_goal(self, tune):
+        """调优页左边：项目目标。没有目标就先说没有，再给写法——不替它编一个。"""
+        g = tune.get('goal_view') or {}
+        raw = SY.load_goals(self.root) or {}
+        rows = g.get('lines') or []
+        parts = []
+        if g.get('mission'):
+            parts.append(f'<p style="font-size:13.5px;font-weight:600;margin:0 0 6px 0">'
+                         + tr('使命：', 'mission: ') + f'{g["mission"]}</p>')
+        if rows:
+            parts.append(f'<p style="color:{MUTE};margin:0 0 4px 0">'
+                         + tr('按线的目标分：%d 条给了目标，%d 条达标',
+                              'per-line targets: %d set, %d met') % (g.get('total') or 0,
+                                                                    g.get('hit') or 0)
+                         + '</p><table cellspacing="0" cellpadding="4" width="100%" '
+                           'style="font-size:12px">')
+            for r in rows:
+                col = COLOR['OK'] if r.get('hit') else COLOR['WARN']
+                parts.append(f'<tr><td style="border-bottom:1px solid #F1EFE8">'
+                             f'{r.get("line", "").upper()} {r.get("name") or ""}</td>'
+                             f'<td width="56" align="right" style="border-bottom:1px solid '
+                             f'#F1EFE8">{_fmt_gap(r.get("now"))}</td>'
+                             f'<td width="56" align="right" style="border-bottom:1px solid '
+                             f'#F1EFE8">{_fmt_gap(r.get("target"))}</td>'
+                             f'<td width="64" style="border-bottom:1px solid #F1EFE8;'
+                             f'color:{col}">'
+                             + (tr('差 %g', '%g short') % (r.get('gap') or 0)
+                                if not r.get('hit') else tr('达标', 'met'))
+                             + '</td></tr>')
+            parts.append('</table>')
+        items = raw.get('items') or {}
+        if isinstance(items, dict) and items:
+            parts.append(f'<p style="color:{MUTE};margin:10px 0 4px 0">'
+                         + tr('按指标的目标值：', 'per-metric targets: ') + '</p>')
+            for k, v in list(items.items())[:10]:
+                parts.append(f'<p style="margin:0 0 2px 0;font-size:12px">· {k}'
+                             f'<b style="color:{COLOR["WARN"]}"> {v}</b></p>')
+        if not rows and not g.get('mission'):
+            parts.append(f'<p style="color:{COLOR["WARN"]};margin:0 0 6px 0">'
+                         + tr('这个工程还没写目标。目标是人写的，工具不替它编。',
+                              'this project has no goals. Goals are written by a person; '
+                              'the tool does not invent them.')
+                         + '</p>')
+            parts.append(f'<p style="color:{MUTE};margin:0 0 4px 0">'
+                         + tr('写在这里（跟项目走，不跟工具走）：',
+                              'write it here (it travels with the project): ')
+                         + f'<code>{self.root}/.governor/goals.json</code></p>')
+            sample = ('{"mission": "...",\n "scores": {"s1": 90, "s6": 85},\n'
+                      ' "items": {"%s": 80}}' % tr('文档覆盖率', 'doc coverage'))
+            parts.append('<pre style="color:#5F5E5A;font-size:11.5px;background:#FCFCF9;'
+                         'border:1px solid #E4E1D7;border-radius:6px;padding:8px">'
+                         + sample + '</pre>')
+        self.gl_box.setHtml(''.join(parts))
+
     def _fill_tune(self, tune):
-        """s4 那一页：建议一条一行。动作、成本、做完怎么验。"""
+        """s4：建议一条一行，动作、成本、做完怎么验。"""
         w = self.lp.get('s4')
         if not w:
             return
@@ -704,8 +847,104 @@ class Panel(QMainWindow):
             table.setItem(0, 0, it)
             table.setRowHeight(0, 40)
         self._ev['s4'] = sug
-        gaps = [g for g in (tune.get('gaps') or []) if not g.get('reached')]
+        gaps = [gp for gp in (tune.get('gaps') or []) if not gp.get('reached')]
         self._fill_gaps(w['gap'], {'gaps': gaps[:20]})
+        self._fill_goal(tune)
+
+    def _fill_tickets(self):
+        d = T.load()
+        rows = d.get('tickets') or []
+        cnt = {'fixing': 0, 'verifying': 0, 'notaken': 0, 'closed': 0, 'wontfix': 0}
+        for t in rows:
+            s = t.get('state') or 'fixing'
+            cnt[s] = cnt.get(s, 0) + 1
+        self.tk_note.setText(
+            tr('工单池：待修 %d　待验 %d　没接管 %d　已结 %d',
+               'tickets: open %d　verifying %d　unclaimed %d　closed %d') % (
+                cnt['fixing'], cnt['verifying'], cnt['notaken'],
+                cnt['closed'] + cnt['wontfix']))
+        self.ttable.setRowCount(len(rows))
+        for i, t in enumerate(rows):
+            cells = [(t.get('id') or '', '#2C2C2A'),
+                     (kind_label(t.get('kind') or ''), MUTE),
+                     (t.get('title') or '', '#2C2C2A'),
+                     (state_label(t.get('state') or ''), MUTE),
+                     (t.get('severity') or '', MUTE),
+                     ((t.get('opened_at') or '')[:10], FAINT)]
+            for j, (text, col) in enumerate(cells):
+                it = _plain(text, col)
+                if j == 0:
+                    it.setData(Qt.UserRole, t.get('id'))
+                self.ttable.setItem(i, j, it)
+            self.ttable.setRowHeight(i, 30)
+        if not rows:
+            self.ttable.setRowCount(1)
+            it = _plain(tr('池子是空的：体检发现的问题可以「把发现落成工单」',
+                           'empty: use “file findings as tickets”'))
+            it.setTextAlignment(Qt.AlignCenter)
+            self.ttable.setItem(0, 2, it)
+            self.ttable.setRowHeight(0, 42)
+
+    def _fill_check(self, rep):
+        """体检页：六条线一张表 + 历史。数据来自这一轮的报告，没有就读上一次落盘的。"""
+        rep = rep or {}
+        lines = [dict(x) for x in (rep.get('lines') or [])]
+        if not lines:
+            last = (C.load_json(C.STATE_DIR / 'check_last.json', {}) or {})
+            snap = last.get(str(Path(self.root).resolve()).replace('\\', '/')) or {}
+            lines = [dict(x) for x in (snap.get('lines') or [])]
+        # s4 不在 lines 里（它是动作不是状态），但这一页要六行齐：
+        # 少了它，人翻到体检页会以为「调优」这一块没有数。
+        if lines and not any(x.get('id') == 's4' for x in lines):
+            sug = len((rep.get('tune') or {}).get('suggestions') or [])
+            lines.insert(3, {'id': 's4', 'name': tr('调优', 'Tuning'), 'score': None,
+                             'summary': tr('%d 条建议：先动哪一处，那一页写着。',
+                                           '%d suggestions, on its own page.') % sug})
+        t = self.ck_table
+        self._ck_rows = lines
+        t.setRowCount(len(lines))
+        for i, ln in enumerate(lines):
+            sc = ln.get('score')
+            cells = [(f'{ln.get("id", "").upper()} {ln.get("name") or ""}', '#2C2C2A'),
+                     ('—' if sc is None else str(sc), COLOR.get(band_of(sc), FAINT)),
+                     (LINE_ASK.get(ln.get('id'), ''), MUTE),
+                     (ln.get('summary') or '', '#2C2C2A')]
+            for j, (text, col) in enumerate(cells):
+                t.setItem(i, j, _plain(text, col))
+            t.setRowHeight(i, 30)
+        at = (rep.get('at') or '')[:16].replace('T', ' ')
+        self.ck_note.setText(
+            tr('上次体检 %s　·　总分 %s', 'last check %s　·　total %s')
+            % (at or '—', rep.get('score') if rep.get('score') is not None else '—'))
+        hist = self._history()
+        self.ck_trend.setRowCount(len(hist))
+        for i, h in enumerate(hist[-14:]):
+            self.ck_trend.setItem(i, 0, _plain(str(h.get('at'))[:16].replace('T', ' '), MUTE))
+            self.ck_trend.setItem(i, 1, _plain(str(h.get('score')), '#2C2C2A'))
+            self.ck_trend.setRowHeight(i, 26)
+        if t.currentRow() < 0 and lines:
+            t.selectRow(0)
+            self._show_check_line()
+
+    def _history(self):
+        """这个目录的分数历史。只读，不改任何东西。"""
+        p = C.STATE_DIR / 'check_history.jsonl'
+        key = str(Path(self.root).resolve()).replace('\\', '/')
+        out = []
+        try:
+            for ln in p.read_text(encoding='utf-8').splitlines():
+                ln = ln.strip()
+                if not ln:
+                    continue
+                try:
+                    rec = json.loads(ln)
+                except ValueError:
+                    continue
+                if rec.get('root') == key:
+                    out.append(rec)
+        except OSError:
+            return []
+        return out
 
     # ------------------------------------------------------------- 交互
     def goto_page(self, key):
@@ -751,6 +990,37 @@ class Panel(QMainWindow):
                         f'{e.get("path") or ""}</span></p>')
         w['detail'].setHtml(''.join(bits))
 
+    def _show_check_line(self):
+        row = self.ck_table.currentRow()
+        rows = getattr(self, '_ck_rows', [])
+        if row < 0 or row >= len(rows):
+            self.ck_detail.setHtml(f'<p style="color:{FAINT}">'
+                                   + tr('点上面一行看这一轮查到了什么。', 'Pick a line above.')
+                                   + '</p>')
+            return
+        ln = rows[row]
+        sc = ln.get('score')
+        parts = [f'<p style="font-size:14px;font-weight:600;margin:0 0 4px 0">'
+                 f'{ln.get("id", "").upper()} {ln.get("name") or ""}　'
+                 f'<span style="color:{COLOR.get(band_of(sc), FAINT)}">'
+                 + (tr('没跑', 'not run') if sc is None
+                    else tr('%d 分', '%d pts') % sc)
+                 + '</span></p>',
+                 f'<p style="color:{MUTE};margin:0 0 10px 0">'
+                 f'{ln.get("summary") or ""}</p>']
+        ev = ln.get('evidence') or []
+        if ev:
+            parts.append(f'<p style="font-weight:600;margin:8px 0 6px 0">'
+                         + tr('最该先看的几处', 'the first few to look at') + '</p>')
+            for e in ev[:8]:
+                parts.append(f'<p style="margin:0 0 6px 0;font-size:12.5px">· {e.get("text") or ""}'
+                             f'<span style="color:{FAINT}">　{e.get("path") or ""}</span></p>')
+        else:
+            parts.append(f'<p style="color:{COLOR["OK"]};margin:8px 0 0 0">'
+                         + tr('这一条这一轮没有具体条目。', 'nothing for this line this round.')
+                         + '</p>')
+        self.ck_detail.setHtml(''.join(parts))
+
     def _show_ticket(self):
         row = self.ttable.currentRow()
         it = self.ttable.item(row, 0) if row >= 0 else None
@@ -790,13 +1060,16 @@ class Panel(QMainWindow):
         _write_last_root(self.root)
         self._show_root()
         self.log.append(f'<p style="color:{MUTE}">$ cd {self.root}</p>')
+        self._docs = _docs_under(self.root)
+        self._fill_standard()
+        self._fill_docs()
 
     # ------------------------------------------------------------- 子进程
     def _start(self, argv, tip):
         if self.proc:
             return False
-        self.btn_check.setEnabled(False)
-        self.btn_first.setEnabled(False)
+        for b in (self.btn_check, self.btn_pick, self.btn_first):
+            b.setEnabled(False)
         self.log.append(f'<p style="color:{MUTE}">$ {tip}</p>')
         self._buf = b''
         self._err = b''
@@ -817,8 +1090,8 @@ class Panel(QMainWindow):
         self._err += bytes(self.proc.readAllStandardError())
 
     def _done(self, code, _status):
-        self.btn_check.setEnabled(True)
-        self.btn_first.setEnabled(True)
+        for b in (self.btn_check, self.btn_pick, self.btn_first):
+            b.setEnabled(True)
         err = C.decode_out(self._err).strip()
         if err:
             self.log.append('<pre style="color:#A32D2D;white-space:pre-wrap">%s</pre>'
@@ -839,6 +1112,45 @@ class Panel(QMainWindow):
         self._start(['gov.py', 'check', self.root, '--to-ticket'],
                     f'gov.py check {self.root} --to-ticket')
 
+    def _sel_tid(self):
+        row = self.ttable.currentRow()
+        it = self.ttable.item(row, 0) if row >= 0 else None
+        return it.data(Qt.UserRole) if it else None
+
+    def ticket_new(self):
+        """新建一条单。只用一句话开头——剩下的（来源、路径、验收）落在命令行补。"""
+        if self.proc:
+            return
+        title, ok = QInputDialog.getText(
+            self, tr('新建工单', 'new ticket'),
+            tr('一句话说清要修什么（编号会自动排）：',
+               'one sentence: what needs fixing (the id is assigned for you):'))
+        title = (title or '').strip()
+        if not ok or not title:
+            return
+        self._start(['gov.py', 'ticket', 'new', '-t', title, '--by', 'panel'],
+                    f'gov.py ticket new -t {title[:24]}')
+
+    def ticket_wontfix(self):
+        """不修：必须写理由。没有理由的「不修」和没看见是一回事。"""
+        tid = self._sel_tid()
+        if not tid:
+            self.log.append(f'<p style="color:{MUTE}">'
+                            + tr('先在表里点一行，再点「不修」。',
+                                 'pick a row first, then press won’t fix.') + '</p>')
+            return
+        if self.proc:
+            return
+        why, ok = QInputDialog.getText(
+            self, tr('不修 · %s', "won't fix · %s") % tid,
+            tr('为什么不修（会记进这张单，下一轮体检还会提到它）：',
+               'why not (recorded on the ticket; the next check will still mention it):'))
+        why = (why or '').strip()
+        if not ok or not why:
+            return
+        self._start(['gov.py', 'ticket', 'wontfix', tid, '-m', why, '--by', 'panel'],
+                    f'gov.py ticket wontfix {tid}')
+
     def _on_result(self, buf):
         text = C.decode_out(buf).strip()
         if not text:
@@ -854,21 +1166,13 @@ class Panel(QMainWindow):
         self._fill_project(rep)
         self._fill_lines(rep)
         self._fill_tune(rep.get('tune') or {})
+        self._fill_tickets()
         self.log.append(f'<p style="color:{MUTE}">'
                         + tr('体检完成：%d 分，%d 条证据。',
                              'done: %d points, %d evidence items.')
                         % (rep.get('score') or 0,
                            sum(len(x.get('evidence') or []) for x in rep.get('lines') or []))
                         + '</p>')
-
-
-def _fmt_gap(v):
-    """差距表的数：比例给两位小数，整数照原样，空着给破折号。"""
-    if v is None:
-        return '—'
-    if isinstance(v, float):
-        return ('%.2f' % v) if abs(v) < 10 else ('%.1f' % v)
-    return str(v)
 
 
 def main():
