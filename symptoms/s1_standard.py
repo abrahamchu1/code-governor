@@ -339,9 +339,13 @@ def _style_and_names(txt, rel):
     style, naming = [], []
     idents = 0
 
-    def push(kind, line, text, weight=1.0):
+    def push(kind, line, text, weight=1.0, mag=0):
+        # mag 只用来在同类里挑「最重的那一处」给人看坐标，不参与打分。
+        # 少了它，同 kind 的 weight 是常数，挑出来的永远是先扫到的那个——
+        # 于是报告让你去修一个 120 行的函数，而旁边那个 128 行的一声不响。
         (style if kind.startswith('c') else naming).append(
-            {'kind': kind, 'path': rel, 'line': line, 'text': text, 'weight': weight})
+            {'kind': kind, 'path': rel, 'line': line, 'text': text,
+             'weight': weight, 'mag': mag})
 
     # ---- 未使用 import（整文件级）
     if not rel.endswith('__init__.py'):
@@ -378,15 +382,16 @@ def _style_and_names(txt, rel):
                 # B 简洁
                 if nlines >= LONG_FUNC:
                     push('c_long_func', node.lineno,
-                         '`%s` 一个函数 %d 行' % (name, nlines), 1.4)
+                         '`%s` 一个函数 %d 行' % (name, nlines), 1.4, mag=nlines)
                 if nargs >= MANY_ARGS:
                     push('c_many_args', node.lineno,
-                         '`%s` 有 %d 个参数，调用时只能靠数位置' % (name, nargs), 1.1)
+                         '`%s` 有 %d 个参数，调用时只能靠数位置' % (name, nargs),
+                         1.1, mag=nargs)
                 depth = _nest_depth(node)
                 if depth >= DEEP_NEST:
                     push('c_deep_nest', node.lineno,
                          '`%s` 里套了 %d 层 if/for/try，条件没法在脑子里展开'
-                         % (name, depth), 1.3)
+                         % (name, depth), 1.3, mag=depth)
                 rb = _redundant_returns(node)
                 if rb:
                     push('c_redundant_ret', node.lineno,
@@ -555,7 +560,7 @@ def run(root, paths=None):
                  'c_unused_import', 'c_redundant_ret', 'c_long_line', 'c_stub'):
         best = [x for x in style if x['kind'] == kind]
         if best:
-            b = max(best, key=lambda x: x['weight'])
+            b = max(best, key=lambda x: (x['weight'], x.get('mag') or 0))
             ev.append(S.ev('%s（同类共 %d 处）' % (b['text'], len(best)),
                            path=b['path'], line=b['line'], kind=b['kind'],
                            weight=b['weight']))
