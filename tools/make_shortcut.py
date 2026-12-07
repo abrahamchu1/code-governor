@@ -65,46 +65,21 @@ def find_pythonw():
     if here_pw.is_file() and _can_import(sys.executable):
         return here_pw
 
-    roots = []
-    for var in ('APPDATA', 'LOCALAPPDATA'):
-        base = os.environ.get(var)
-        if base:
-            roots.append(Path(base) / 'uv' / 'python')
-    local = os.environ.get('LOCALAPPDATA')
-    if local:
-        roots.append(Path(local) / 'Programs' / 'Python')
-
-    cands = []
-    for root in roots:
-        if not root.is_dir():
-            continue
-        cands += sorted(root.glob('cpython-*/pythonw.exe'), reverse=True)
-        cands += sorted(root.glob('Python3*/pythonw.exe'), reverse=True)
-    here = Path(sys.executable).with_name('pythonw.exe')
-    if here.is_file():
-        cands.append(here)
+    cands = _candidates()
 
     fallback = None
     # 判据是「跑一次 import」，不是「目录名看起来新」。
-    # 原来只探 `PySide6 + QtWebEngineWidgets`。很多安装只有本体、没带 WebEngine，
-    # 于是整个循环全失败，最后回落到「目录名最新」的解释器——那个多半没装
-    # PySide6，快捷方式点开就是 ModuleNotFoundError。面板只用 QtWidgets，
-    # WebEngine 是加分项，不是门槛。
-    probe = 'import PySide6'
+    # 2026-12-08 修：原来只探 `PySide6 + QtWebEngineWidgets`。本机没有一个解释器
+    # 两样都齐——3.11 有 PySide6 没 WebEngine，3.12 两样都没有——于是整个循环
+    # 全失败，最后 fallback 落到「目录名最新」的 3.12 上，快捷方式点开就是
+    # ModuleNotFoundError。面板只用 QtWidgets，WebEngine 是个加分项，不是门槛。
     better = 'import PySide6.QtWebEngineWidgets'
     good = []
     for pw in cands:
         if not pw.is_file():
             continue
-        exe = pw.with_name('python.exe')
-        if not exe.is_file():
-            exe = pw
-        try:
-            rc = subprocess.run([str(exe), '-c', probe],
-                                capture_output=True, timeout=90).returncode
-        except (OSError, subprocess.SubprocessError):
-            rc = 1
-        if rc == 0:
+        exe = _python_for(pw)
+        if _can_import(exe):
             good.append((pw, exe))
         else:
             fallback = fallback or pw
@@ -120,6 +95,39 @@ def find_pythonw():
         return good[0][0]
     # 一个都没有 PySide6：仍然返回一个存在的，让报错发生在明处而不是「双击没反应」。
     return fallback or Path(sys.executable)
+
+
+def _candidates():
+    """所有可能带 pythonw 的位置，目录名新的排前面。
+
+    目录名新只用来排序，不用来判定——判定永远是「跑一次 import」。
+    """
+    import os
+
+    roots = []
+    for var in ('APPDATA', 'LOCALAPPDATA'):
+        base = os.environ.get(var)
+        if base:
+            roots.append(Path(base) / 'uv' / 'python')
+    local = os.environ.get('LOCALAPPDATA')
+    if local:
+        roots.append(Path(local) / 'Programs' / 'Python')
+    cands = []
+    for root in roots:
+        if not root.is_dir():
+            continue
+        cands += sorted(root.glob('cpython-*/pythonw.exe'), reverse=True)
+        cands += sorted(root.glob('Python3*/pythonw.exe'), reverse=True)
+    here = Path(sys.executable).with_name('pythonw.exe')
+    if here.is_file():
+        cands.append(here)
+    return cands
+
+
+def _python_for(pw: Path) -> Path:
+    """pythonw 旁边没有 python.exe 时就把 pythonw 当解释器用（-c 也能跑）。"""
+    exe = pw.with_name('python.exe')
+    return exe if exe.is_file() else pw
 
 
 TARGET = find_pythonw()
