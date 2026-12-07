@@ -120,8 +120,8 @@ def main(argv=None) -> int:
         import panel
         app = QApplication.instance() or QApplication([])
         w = panel.Panel()
-        msg = (f'ok tabs={w.tabs.count()} cards={len(w.cards)} '
-               f'findings={w.ftable.rowCount()} tickets={w.ttable.rowCount()}')
+        msg = (f'ok tabs={w.tabs.count()} lines={len(w.lp)} '
+               f'line_rows={w.ltable.rowCount()} tickets={w.ttable.rowCount()}')
         w.deleteLater()
         app.processEvents()
         # 落一份标记：从快捷方式/shell 起来时没有控制台，stdout 未必接得住，

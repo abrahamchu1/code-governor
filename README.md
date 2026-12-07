@@ -376,14 +376,18 @@ thirty, when you can see which standards were quietly moved.
 ## Desktop panel
 
 The CLI answers questions one command at a time. The panel puts the same data on
-one screen: the score, the six lines, the red lines, the ticket pool — plus every
-finding as a clickable row.
+one screen and gives each symptom line its own page: the score, the one-line
+verdict, how far each metric is from target, every piece of evidence as a
+clickable row, and the "why it counts / how to fix it" behind it.
 
 ```bash
 pip install pyside6
 python gov.py panel            # or double-click panel.bat on Windows
 python panel.py --path D:/any/repo   # point it at another repository
 ```
+
+Eight pages: **project** (pick a folder, that is the import — a first check runs
+on the spot, then the six-line table), **S1…S6** one page each, **tickets**.
 
 It is read-only and honest about it: the panel writes no files, it shells out to
 `gov.py check --json` and reads the ticket pool through `lib/`. What you see in
@@ -407,7 +411,7 @@ does nothing when double-clicked is the worst kind of bug to chase.
 
 ```
 gov.py              CLI entry point, all ten subcommands
-panel.py            desktop panel: three pages, read-only (optional, needs PySide6)
+panel.py            desktop panel: eight pages, read-only (optional, needs PySide6)
 panel_base.py       shared widget factory so every page looks like the same app
 lib/                foundation: paths and IO, credential scanning, ticket state machine,
                     gate, aggregation
