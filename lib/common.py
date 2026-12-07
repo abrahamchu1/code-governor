@@ -386,14 +386,37 @@ def _exec(argv, cwd=None, timeout=900, env_extra=None):
     try:
         p = subprocess.run(cmd, cwd=str(cwd) if cwd else None, env=env,
                            capture_output=True, timeout=timeout)
-        out = (p.stdout or b'').decode('utf-8', 'replace')
-        err = (p.stderr or b'').decode('utf-8', 'replace')
+        out = decode_out(p.stdout)
+        err = decode_out(p.stderr)
         return p.returncode, (out + ('\n' + err if err.strip() else '')).strip()
     except subprocess.TimeoutExpired:
         return 124, tr(f'! 超时 {timeout}s: {" ".join(cmd)}',
                        f'! timed out after {timeout}s: {" ".join(cmd)}')
     except Exception as exc:
         return 125, tr(f'! 起不来: {exc}', f'! could not start: {exc}')
+
+
+def decode_out(buf):
+    """把子进程的字节翻成文本：先严格 utf-8，解不动再退 gbk，最后才带替换符。
+
+    第一层是正常路径：_exec 起的子进程带着 PYTHONUTF8=1，说的是 utf-8。
+    第二层留给不受我们管的程序——批处理、别家解释器、别人的 exe、以及面板
+    自己用 QProcess 起的进程（它不走 _exec，环境得自己补）。Windows 上 stdout
+    是管道时 Python 按本地代码页编码，中文系统就是 cp936；一律按 utf-8 解，
+    整屏中文就成替换符。
+
+    先严格解、失败再退，比直接 e.replace 强：替换符一旦写进文本，原文就再也
+    判不出来了。
+    """
+    raw = bytes(buf or b'')
+    if not raw:
+        return ''
+    for enc in ('utf-8', 'gbk'):
+        try:
+            return raw.decode(enc)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return raw.decode('utf-8', 'replace')
 
 
 def run_sub(args, cwd=None, timeout=900, env_extra=None):

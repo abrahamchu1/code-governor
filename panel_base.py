@@ -12,7 +12,7 @@ GOV = Path(__file__).resolve().parent
 sys.path.insert(0, str(GOV))
 from lib import common as C  # noqa: E402
 
-from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtCore import QProcessEnvironment, Qt  # noqa: E402
 from PySide6.QtGui import QColor, QFont  # noqa: E402
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QHeaderView,  # noqa: E402
                                QLabel, QPushButton, QTableWidget, QTableWidgetItem,
@@ -118,6 +118,21 @@ def _plain(text, color=FAINT):
     it = QTableWidgetItem(text)
     it.setForeground(QColor(color))
     return it
+
+
+def child_env(proc):
+    """给 QProcess 补两个环境变量，让它吐 UTF-8。
+
+    这不是可选项：Windows 下子进程的 stdout 是管道（不是控制台）时，Python 按
+    「本地代码页」编码——中文系统就是 cp936。面板一律按 utf-8 解，于是整屏中文
+    变成替换符。命令行那边没这个病，是因为 lib/common._exec 自己补了这两条；
+    QProcess 是面板自己起的，环境得自己补，否则同一个 gov.py 在两个地方
+    说两种编码。
+    """
+    env = QProcessEnvironment.systemEnvironment()
+    env.insert('PYTHONUTF8', '1')
+    env.insert('PYTHONIOENCODING', 'utf-8')
+    proc.setProcessEnvironment(env)
 
 
 def _vline():

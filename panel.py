@@ -34,7 +34,8 @@ from PySide6.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout,  
                                QVBoxLayout, QWidget)
 
 from panel_base import (_browser, _btn, _label, _pill_css, _plain,  # noqa: E402
-                        _table, _vline, _card_css, BG, COLOR, FAINT, MUTE)
+                        _table, _vline, _card_css, BG, COLOR, FAINT, MUTE,
+                        child_env)
 
 
 def state_label(s):
@@ -508,6 +509,7 @@ class Panel(QMainWindow):
         self._err = b''
         self.proc = QProcess(self)
         self.proc.setWorkingDirectory(str(GOV))
+        child_env(self.proc)          # 不给这两条，中文按 cp936 吐回来就是乱码
         self.proc.setProcessChannelMode(QProcess.SeparateChannels)
         self.proc.readyReadStandardOutput.connect(self._read_out)
         self.proc.readyReadStandardError.connect(self._read_err)
@@ -523,7 +525,7 @@ class Panel(QMainWindow):
 
     def _done(self, code, _status):
         self.btn_check.setEnabled(True)
-        err = self._err.decode('utf-8', 'replace').strip()
+        err = C.decode_out(self._err).strip()
         if err:
             self.log.append('<pre style="color:#A32D2D;white-space:pre-wrap">%s</pre>'
                             % err.replace('<', '&lt;'))
@@ -539,7 +541,7 @@ class Panel(QMainWindow):
                     f'gov.py check {self.root} --html')
 
     def _on_result(self, buf):
-        text = buf.decode('utf-8', 'replace').strip()
+        text = C.decode_out(buf).strip()
         if not text:
             return
         try:

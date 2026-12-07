@@ -372,6 +372,21 @@ class I18nTest(unittest.TestCase):
             import shutil
             shutil.rmtree(state, ignore_errors=True)
 
+    def test_child_output_survives_local_codepage(self):
+        """子进程说 cp936 时也得解对。
+
+        真出过：面板用 QProcess 起 gov.py，Windows 上 stdout 是管道，Python 按
+        本地代码页（cp936）吐中文；面板一律按 utf-8 解，整屏中文变替换符。
+        修法两条——给子进程补 PYTHONUTF8/PYTHONIOENCODING，解码时先严格 utf-8
+        再退 gbk。这里钉住第二条：解码绝不能「一律 replace」。
+        """
+        text = '中文输出：发现 3 处问题'
+        self.assertEqual(C.decode_out(text.encode('gbk')), text)
+        self.assertEqual(C.decode_out(text.encode('utf-8')), text)
+        self.assertEqual(C.decode_out(b''), '')
+        # 真解不动才允许出替换符，且不许抛异常。
+        self.assertIn('\ufffd', C.decode_out(b'\xff\xfe\x00abc'))
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
