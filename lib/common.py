@@ -26,11 +26,16 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 
+from lib.i18n import tr
+
 GOV_HOME = Path(__file__).resolve().parent.parent
 OFFICERS_DIR = GOV_HOME / 'officers'
 CASES_DIR = GOV_HOME / 'cases'
 REPORTS_DIR = GOV_HOME / 'reports'
-STATE_DIR = GOV_HOME / 'state'
+# 状态目录可以用 GOV_STATE 挪走。为什么需要：审计要量「英文模式下还有没有中文」，
+# 而工单标题、备注是人自己写的——把它们混进判定，量到的就不是工具的翻译质量，
+# 而是别人数据的语言。挪到一份空状态上，量到的才是界面本身。
+STATE_DIR = Path(os.environ.get('GOV_STATE') or (GOV_HOME / 'state')).expanduser()
 LATEST_DIR = STATE_DIR / 'latest'
 BASELINE_DIR = STATE_DIR / 'baseline'
 
@@ -62,7 +67,7 @@ def load_json(path, default=None):
     except Exception as exc:                      # 坏文件不当崩溃，交给调用方判
         if default is not None:
             return default
-        raise SystemExit(f'!! 读不了 {p}: {exc}')
+        raise SystemExit(tr(f'!! 读不了 {p}: {exc}', f'!! cannot read {p}: {exc}'))
 
 
 def save_json(path, obj):
@@ -181,6 +186,20 @@ def path_hit(posix, entry):
     return posix == head or posix.startswith(head + '/') or head.startswith(posix + '/')
 
 
+def data_label(obj, fallback=''):
+    """取数据对象里给人看的名字（红线组、红线条目、配对组共用）。
+
+    英文模式优先 `label_en`，其次 `id`，最后才退回原标签——**不硬翻**人写的中文：
+    替他决定怎么描述自己的项目，下次他改中文、英文就永久对不上。
+    没有 label_en 就显示 id，宁可难读，也不假装翻译过。
+    """
+    from lib import i18n
+    obj = obj or {}
+    if i18n.is_en():
+        return obj.get('label_en') or obj.get('id') or obj.get('label') or fallback
+    return obj.get('label') or obj.get('id') or fallback
+
+
 def redline_index(redlines, expand_cap=800):
     """把红线清单摊成 [(路径或模式, 标签, kind, level)]。
 
@@ -199,13 +218,14 @@ def redline_index(redlines, expand_cap=800):
     """
     idx = []
     for gkey, group in ((redlines or {}).get('groups') or {}).items():
-        label = group.get('label') or gkey
+        label = data_label(group, gkey)
         # root 留空 = 这份清单自己所在的仓库，锚在清单文件的父目录上。
         # 写成 '.' 的话条目变成相对路径，而门拿到的是绝对路径——
         # 两者永远比不上，红线整组对事中门静默失效（门还开着，谁都能过）。
         root = group.get('root') or REDLINES_PATH.parent.as_posix()
         for item in group.get('deny') or []:
             lv = item.get('level') or 'advisory'
+            name = data_label(item)
             for p in item.get('paths') or []:
                 q = Path(p)
                 fp = q if q.is_absolute() else Path(root) / p
@@ -213,12 +233,13 @@ def redline_index(redlines, expand_cap=800):
                 if has_glob(s):
                     for hit in glob.glob(s, recursive=True)[:expand_cap]:
                         if Path(hit).is_file():
-                            idx.append((Path(hit).as_posix(), f'{label} · {item.get("label")}', 'deny', lv))
-                idx.append((s, f'{label} · {item.get("label")}', 'deny', lv))
+                            idx.append((Path(hit).as_posix(), f'{label} · {name}', 'deny', lv))
+                idx.append((s, f'{label} · {name}', 'deny', lv))
         for pair in group.get('pair') or []:
             lv = pair.get('level') or 'advisory'
+            name = data_label(pair)
             for m in pair.get('members') or []:
-                idx.append((Path(m).as_posix(), f'{label} · {pair.get("label")}', 'pair', lv))
+                idx.append((Path(m).as_posix(), f'{label} · {name}', 'pair', lv))
     return idx
 
 
@@ -344,12 +365,12 @@ def summarise(findings):
         n[f.get('level', OK)] = n.get(f.get('level', OK), 0) + 1
     bits = []
     if n[FAIL]:
-        bits.append(f'{n[FAIL]} 项失败')
+        bits.append(tr(f'{n[FAIL]} 项失败', f'{n[FAIL]} failed'))
     if n[WARN]:
-        bits.append(f'{n[WARN]} 项警告')
+        bits.append(tr(f'{n[WARN]} 项警告', f'{n[WARN]} warned'))
     if not bits:
-        bits.append('无异常')
-    return '，'.join(bits)
+        bits.append(tr('无异常', 'nothing wrong'))
+    return tr('，', ', ').join(bits)
 
 
 # ---------------------------------------------------------------- 子进程
@@ -369,9 +390,10 @@ def _exec(argv, cwd=None, timeout=900, env_extra=None):
         err = (p.stderr or b'').decode('utf-8', 'replace')
         return p.returncode, (out + ('\n' + err if err.strip() else '')).strip()
     except subprocess.TimeoutExpired:
-        return 124, f'! 超时 {timeout}s: {" ".join(cmd)}'
+        return 124, tr(f'! 超时 {timeout}s: {" ".join(cmd)}',
+                       f'! timed out after {timeout}s: {" ".join(cmd)}')
     except Exception as exc:
-        return 125, f'! 起不来: {exc}'
+        return 125, tr(f'! 起不来: {exc}', f'! could not start: {exc}')
 
 
 def run_sub(args, cwd=None, timeout=900, env_extra=None):
@@ -421,7 +443,7 @@ def resolve_argv(cmdline):
     """
     argv = split_cmd(cmdline)
     if not argv:
-        raise ValueError('空命令')
+        raise ValueError(tr('空命令', 'empty command'))
     head, rest = argv[0], argv[1:]
     base = Path(head).name.lower()
 
@@ -430,34 +452,38 @@ def resolve_argv(cmdline):
     #   PySide6、系统 3.13 没有：`.../cpython-3.11.15.../python.exe app.py --selftest`
     #   被换成 3.13 去跑，rc=1，看着像金标红了，其实是解释器被顶掉。
     if base.endswith('.exe') and (os.sep in head or '/' in head) and Path(head).is_file():
-        return [head] + rest, '按路径直接起'
+        return [head] + rest, tr('按路径直接起', 'launched by path')
     if base in _PY_ALIASES:
-        return [sys.executable] + rest, f'当前解释器 {Path(sys.executable).name}'
+        return [sys.executable] + rest, tr(f'当前解释器 {Path(sys.executable).name}',
+                                          f'this interpreter, {Path(sys.executable).name}')
     if base in ('py', 'py.exe'):
         exe = shutil.which('py')
         if not exe:
-            raise ValueError('命令要用 py 启动器，但 PATH 里没有 py')
-        return [exe] + rest, 'py 启动器'
+            raise ValueError(tr('命令要用 py 启动器，但 PATH 里没有 py',
+                                'the command needs the py launcher, but py is not on PATH'))
+        return [exe] + rest, tr('py 启动器', 'the py launcher')
     if base.endswith(('.bat', '.cmd')):
         if not Path(head).is_file():
-            raise ValueError(f'找不到批处理：{head}')
+            raise ValueError(tr(f'找不到批处理：{head}', f'no such batch file: {head}'))
         return [os.environ.get('COMSPEC') or 'cmd.exe', '/c', head] + rest, 'cmd /c'
     if base.endswith('.py'):
-        return [sys.executable, head] + rest, '当前解释器跑脚本'
+        return [sys.executable, head] + rest, tr('当前解释器跑脚本',
+                                                 'this interpreter running the script')
     if base.endswith('.exe'):
         if Path(head).is_file():
-            return [head] + rest, '直接起'
+            return [head] + rest, tr('直接起', 'launched directly')
         found = shutil.which(head)
         if found:
             return [found] + rest, 'PATH'
-        raise ValueError(f'找不到可执行文件：{head}')
+        raise ValueError(tr(f'找不到可执行文件：{head}', f'no such executable: {head}'))
 
     found = shutil.which(head)
     if found:
         return [found] + rest, f'PATH（{found}）'
     if os.sep in head or '/' in head:
-        raise ValueError(f'找不到可执行文件：{head}')
-    return [sys.executable, '-m', head] + rest, f'当前解释器的 -m {head}'
+        raise ValueError(tr(f'找不到可执行文件：{head}', f'no such executable: {head}'))
+    return ([sys.executable, '-m', head] + rest,
+            tr(f'当前解释器的 -m {head}', f'this interpreter, -m {head}'))
 
 
 def run_cmd(cmdline, cwd=None, timeout=900, env_extra=None):
@@ -470,7 +496,7 @@ def run_cmd(cmdline, cwd=None, timeout=900, env_extra=None):
     try:
         argv, how = resolve_argv(cmdline)
     except ValueError as exc:
-        return 126, f'! 起不来：{exc}', ''
+        return 126, tr(f'! 起不来：{exc}', f'! could not start: {exc}'), ''
     rc, out = _exec(argv, cwd, timeout, env_extra)
     return rc, out, how
 
@@ -534,16 +560,19 @@ _LEVEL_MARK = {OK: 'ok', WARN: 'warn', FAIL: 'fail', SKIP: 'skip'}
 def render_md(result):
     """把一次运行结果渲染成日报里的那一段 markdown。"""
     lines = [f"# {result['name']} · {result['stamp'][:10]}", '',
-             f"- 状态：**{result['status']}** — {result['summary']}",
-             f"- 耗时：{result['elapsed_s']}s" +
-             ('（预演，未落盘）' if result.get('dry_run') else ''), '']
+             tr(f"- 状态：**{result['status']}** — {result['summary']}",
+                f"- status: **{result['status']}** — {result['summary']}"),
+             tr(f"- 耗时：{result['elapsed_s']}s", f"- took {result['elapsed_s']}s") +
+             (tr('（预演，未落盘）', ' (dry run, nothing written)')
+              if result.get('dry_run') else ''), '']
     metrics = result.get('metrics') or {}
     if metrics:
-        lines.append('## 指标')
+        lines.append(tr('## 指标', '## Metrics'))
         for k, v in metrics.items():
             lines.append(f'- {k}：{v}')
         lines.append('')
-    for lv, title in ((FAIL, '失败'), (WARN, '警告'), (OK, '通过'), (SKIP, '跳过')):
+    for lv, title in ((FAIL, tr('失败', 'Failures')), (WARN, tr('警告', 'Warnings')),
+                      (OK, tr('通过', 'Passed')), (SKIP, tr('跳过', 'Skipped'))):
         items = [f for f in result['findings'] if f.get('level') == lv]
         if not items:
             continue
@@ -554,10 +583,10 @@ def render_md(result):
                 for ln in str(f['detail']).splitlines():
                     lines.append(f'  - {ln}')
             for r in f.get('refs') or []:
-                lines.append(f'  - 依据：`{r}`')
+                lines.append(tr(f'  - 依据：`{r}`', f'  - evidence: `{r}`'))
         lines.append('')
     if result.get('notes'):
-        lines.append('## 备注')
+        lines.append(tr('## 备注', '## Notes'))
         for n in result['notes']:
             lines.append(f'- {n}')
     return '\n'.join(lines) + '\n'

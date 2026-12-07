@@ -114,11 +114,19 @@ export GOV_LANG=en          # or set it once; CI does this
 `--lang` works anywhere on the line, before or after the subcommand, because
 nobody writes `gov.py --lang en check`.
 
-Not translated yet, and not pretending to be: `ticket`, `gate`, and the detail
-body of `--to-ticket`. Those print Chinese even under `--lang en`. `tools/i18n_audit.py`
-runs in CI and fails the build if Chinese leaks back into the commands that *are*
-translated — a half-translated output is worse than an all-Chinese one, so the
-list of covered commands is explicit rather than optimistic.
+Covered by `--lang en`: `check` (terminal, `--changed`, `--html`), `tune`, `status`,
+`init`, `claim`, `case`, `backlog`, `ticket` (list / show / new / block / start /
+run / submit / verify / close / notaken / wontfix / delete / audit / pick / review),
+`gate` (edit / pack / send), the body of the tickets `--to-ticket` files, and every
+`--help`.
+
+`tools/i18n_audit.py` runs 27 commands under `--lang en` in CI and fails the build
+if Chinese comes back out. It measures what an English reader actually sees, not
+how many lines were changed. Two things it deliberately does not judge: the
+`officers/align/source_audit.py` tool (a separate entry point), and your own data —
+ticket titles, notes and red-line labels are yours, and they keep whatever
+language you wrote them in. That is why the audit runs against a throwaway state
+directory instead of your real one.
 
 ## See it work
 
@@ -345,6 +353,7 @@ gov.py              CLI entry point, all nine subcommands
 lib/                foundation: paths and IO, credential scanning, ticket state machine,
                     gate, aggregation
 lib/i18n.py         output language: tr(zh, en) dual-argument, no key table (see DESIGN)
+lib/labels.py       display names for states, stuck-on codes, kinds, origins, officers
 symptoms/           six symptom lines, one file each, no cross-dependencies
 officers/align/     source parser (reused by S1: import graph, clone detection,
                     same-name-different-meaning)

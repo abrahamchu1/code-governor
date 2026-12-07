@@ -25,6 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lib import common as C  # noqa: E402
+from lib.i18n import tr  # noqa: E402
 
 
 def check_edit(path, cfg=None, redlines=None):
@@ -57,14 +58,17 @@ def check_edit(path, cfg=None, redlines=None):
             row = {'path': p, 'label': lab, 'kind': kind, 'level': lv}
             (hits if lv == 'absolute' else hints).append(row)
     if not hits and not hints:
-        return {'ok': True, 'why': '不在红线内', 'path': posix, 'hits': [],
-                'hints': [], 'claim': None}
+        return {'ok': True, 'why': tr('不在红线内', 'not inside a red line'),
+                'path': posix, 'hits': [], 'hints': [], 'claim': None}
     claim = C.match_claim(posix, C.claims_registry(cfg))
     if not hits:
         return {'ok': True, 'path': posix, 'hits': [], 'hints': hints, 'claim': claim,
-                'why': f'只命中 {len(hints)} 条提示级红线，不拦'}
+                'why': tr(f'只命中 {len(hints)} 条提示级红线，不拦',
+                          f'{len(hints)} advisory red lines hit, not blocking')}
     return {'ok': bool(claim), 'path': posix, 'hits': hits, 'hints': hints, 'claim': claim,
-            'why': '红线内，已有登记' if claim else '红线内，且没有有效登记'}
+            'why': (tr('红线内，已有登记', 'inside a red line, and claimed')
+                    if claim else
+                    tr('红线内，且没有有效登记', 'inside a red line, with no valid claim'))}
 
 
 def check_pack(redlines=None, only=None):
@@ -86,7 +90,7 @@ def check_pack(redlines=None, only=None):
             uniq = set(shas.values())
             rows.append({
                 'key': key,
-                'label': pair.get('label') or key,
+                'label': C.data_label(pair, key),
                 'ok': len(uniq) == 1 and 'MISSING' not in uniq,
                 'shas': shas,
                 'why': pair.get('why') or '',
@@ -121,7 +125,8 @@ def check_send(path, cfg=None, redlines=None, cap=500):
 
     hard, soft = [], []
     if not files:
-        hard.append('路径不存在，或目录里没有可外发的文件')
+        hard.append(tr('路径不存在，或目录里没有可外发的文件',
+                       'the path does not exist, or the directory has nothing to send'))
 
     sensitive = (redlines or {}).get('sensitive') or {}
     idx = C.redline_index(redlines)
@@ -131,33 +136,45 @@ def check_send(path, cfg=None, redlines=None, cap=500):
     for f in files:
         why = S.sensitive_file_reason(f, sensitive)
         if why:
-            hard.append(f'敏感资产 · {why} · {f.as_posix()}')
+            hard.append(tr(f'敏感资产 · {why} · {f.as_posix()}',
+                           f'sensitive asset · {why} · {f.as_posix()}'))
             continue
         text = S.read_text(f)
         if text:
             hits = S.scan_secrets(text, cap=3)
             if hits:
-                desc = '／'.join(f'{h["kind"]} 第 {h["line"]} 行 {h["masked"]}' for h in hits)
-                hard.append(f'含凭据 · {desc} · {f.as_posix()}')
+                sep = tr('／', ' / ')
+                desc = sep.join(
+                    f'{S.kind_label(h["kind"])} '
+                    + tr(f'第 {h["line"]} 行', f'at line {h["line"]}')
+                    + f' {h["masked"]}' for h in hits)
+                hard.append(tr(f'含凭据 · {desc} · {f.as_posix()}',
+                               f'contains credentials · {desc} · {f.as_posix()}'))
         posix = f.as_posix()
         for p, lab, kind, lv in idx:
             if C.path_hit(posix, p):
                 # 提示级红线不挡外发：外发的硬边界是敏感资产与凭据（上面两条），
                 # 不是「这份代码重不重要」。混在一起，人会以为提示也能走登记。
                 if lv == 'absolute':
-                    soft.append(f'红线内代码 · {lab} · {posix}')
+                    soft.append(tr(f'红线内代码 · {lab} · {posix}',
+                                   f'code inside a red line · {lab} · {posix}'))
                 break
 
     if hard:
         return {'ok': False, 'path': Path(path).expanduser().resolve().as_posix(), 'hard': hard,
                 'soft': soft, 'claim': claim,
-                'why': '碰到硬禁止（敏感资产或凭据），登记不放行'}
+                'why': tr('碰到硬禁止（敏感资产或凭据），登记不放行',
+                          'hard block (sensitive asset or credential); a claim does not '
+                          'let it through')}
     if soft and not claim:
         return {'ok': False, 'path': Path(path).expanduser().resolve().as_posix(), 'hard': [],
                 'soft': soft, 'claim': None,
-                'why': '红线内的代码外发，没有有效登记'}
+                'why': tr('红线内的代码外发，没有有效登记',
+                          'sending code that sits inside a red line, with no valid claim')}
     return {'ok': True, 'path': Path(path).expanduser().resolve().as_posix(), 'hard': [], 'soft': soft,
-            'claim': claim, 'why': '不在硬禁止范围' + ('，且已登记' if soft else '')}
+            'claim': claim,
+            'why': tr('不在硬禁止范围', 'outside the hard-block set')
+                   + (tr('，且已登记', ', and claimed') if soft else '')}
 
 
 def _brief(path, todo=False):
@@ -182,7 +199,8 @@ def run(action, paths=None, only=None, as_json=False, quiet=False):
     paths = paths or []
     if action == 'edit':
         if not paths:
-            raise SystemExit('!! edit 门要给路径：--path D:/xxx/yyy.py')
+            raise SystemExit(tr('!! edit 门要给路径：--path D:/xxx/yyy.py',
+                                '!! the edit gate needs a path: --path D:/xxx/yyy.py'))
         results = [check_edit(p) for p in paths]
         bad = [r for r in results if not r['ok']]
         if as_json:
@@ -201,16 +219,22 @@ def run(action, paths=None, only=None, as_json=False, quiet=False):
             if r['ok']:
                 if not quiet:
                     if r['hits']:
-                        tail = f'已登记 {r["claim"].get("id")}（{r["claim"].get("by") or "?"}）'
+                        tail = tr(f'已登记 {r["claim"].get("id")}（{r["claim"].get("by") or "?"}）',
+                                  f'claimed as {r["claim"].get("id")} '
+                                  f'({r["claim"].get("by") or "?"})')
                     elif r['hints']:
-                        tail = f'只命中 {len(r["hints"])} 条提示级红线，不拦'
+                        tail = tr(f'只命中 {len(r["hints"])} 条提示级红线，不拦',
+                                  f'{len(r["hints"])} advisory red lines hit, not blocking')
                     else:
-                        tail = '不在红线内，放行'
-                    print(f'[gate] 放行 · {r["path"]}')
+                        tail = tr('不在红线内，放行', 'not inside a red line — pass')
+                    print(tr(f'[gate] 放行 · {r["path"]}', f'[gate] pass · {r["path"]}'))
                     print(f'        {tail}')
                     if r['hints']:
                         for h in r['hints']:
-                            print(f'        提示：{h["label"]}（{h["kind"]}·不用登记，改完记得跑 run）')
+                            print(tr(
+                                f'        提示：{h["label"]}（{h["kind"]}·不用登记，改完记得跑 run）',
+                                f'        advisory: {h["label"]} ({h["kind"]} · no claim '
+                                f'needed; run `run` again after the edit)'))
                     if r['hits'] or r['hints']:
                         # 放行也要把配对端摆出来：登记只证明「这次改是有意的」，
                         # 不代表「另一端也改过了」。漏改另一端是这类事故的主因。
@@ -218,14 +242,20 @@ def run(action, paths=None, only=None, as_json=False, quiet=False):
                         print(_brief(r['path']))
                         print('')
             else:
-                print(f'[gate] 拒绝 · {r["path"]}')
+                print(tr(f'[gate] 拒绝 · {r["path"]}', f'[gate] blocked · {r["path"]}'))
                 for h in r['hits']:
-                    print(f'        命中：{h["label"]}（{h["kind"]}·绝对红线）')
+                    print(tr(f'        命中：{h["label"]}（{h["kind"]}·绝对红线）',
+                             f'        hit: {h["label"]} ({h["kind"]} · absolute)'))
                 for h in r['hints']:
-                    print(f'        另：{h["label"]}（{h["kind"]}·提示级，不挡）')
-                print(f'        原因：{r["why"]}')
-                print(f'        先登记：gov.py claim -m "改了什么" --impact "影响面" '
-                      f'--ran "实跑结论" -p "{r["path"]}"')
+                    print(tr(f'        另：{h["label"]}（{h["kind"]}·提示级，不挡）',
+                             f'        also: {h["label"]} ({h["kind"]} · advisory, '
+                             f'not blocking)'))
+                print(tr(f'        原因：{r["why"]}', f'        reason: {r["why"]}'))
+                print(tr(f'        先登记：gov.py claim -m "改了什么" --impact "影响面" '
+                         f'--ran "实跑结论" -p "{r["path"]}"',
+                         f'        claim first: gov.py claim -m "what changed" '
+                         f'--impact "blast radius" --ran "what you actually ran" '
+                         f'-p "{r["path"]}"'))
                 print('')
                 print(_brief(r['path']))
                 print('')
@@ -238,7 +268,8 @@ def run(action, paths=None, only=None, as_json=False, quiet=False):
                 print(json.dumps({'action': 'pack', 'ok': True, 'results': []},
                                  ensure_ascii=False))
             elif not quiet:
-                print('[gate] 放行 · 没有需要校验的配对组')
+                print(tr('[gate] 放行 · 没有需要校验的配对组',
+                         '[gate] pass · no pair groups to verify'))
             return 0
         bad = [r for r in rows if not r['ok']]
         if as_json:
@@ -247,24 +278,27 @@ def run(action, paths=None, only=None, as_json=False, quiet=False):
             return 0 if not bad else 1
         if not bad:
             if not quiet:
-                print(f'[gate] 放行 · {len(rows)} 组配对全部一致')
+                print(tr(f'[gate] 放行 · {len(rows)} 组配对全部一致',
+                         f'[gate] pass · all {len(rows)} pair groups match'))
                 for r in rows:
                     print(f'        {r["label"]}')
             return 0
-        print('[gate] 拒绝 · 打包前配对校验不通过')
+        print(tr('[gate] 拒绝 · 打包前配对校验不通过',
+                 '[gate] blocked · the pair check failed before packing'))
         for r in bad:
             print(f'  {r["label"]}')
             for m, sha in r['shas'].items():
                 # 只标「存在/缺失」会骗人：三份都在但内容不同，一行行都是 ok，结论却是不通过。
                 # 所以打短哈希，差异一眼看得出。
-                print(f'    [{"缺失" if sha == "MISSING" else sha[:8]}] {m}')
+                print(f'    [{"MISSING" if sha == "MISSING" else sha[:8]}] {m}')
             if r['why']:
-                print(f'    原因：{r["why"]}')
+                print(tr(f'    原因：{r["why"]}', f'    reason: {r["why"]}'))
         return 1
 
     if action == 'send':
         if not paths:
-            raise SystemExit('!! send 门要给路径：--path D:/xxx/yyy.zip')
+            raise SystemExit(tr('!! send 门要给路径：--path D:/xxx/yyy.zip',
+                                '!! the send gate needs a path: --path D:/xxx/yyy.zip'))
         results = [check_send(p) for p in paths]
         bad = [r for r in results if not r['ok']]
         if as_json:
@@ -274,24 +308,34 @@ def run(action, paths=None, only=None, as_json=False, quiet=False):
         for r in results:
             if r['ok']:
                 if not quiet:
-                    print(f'[gate] 放行 · {r["path"]}')
+                    print(tr(f'[gate] 放行 · {r["path"]}', f'[gate] pass · {r["path"]}'))
                     if r['soft']:
-                        print(f'        红线内代码，已登记 {r["claim"].get("id")}'
-                              f'（{r["claim"].get("by") or "?"}）')
+                        print(tr(f'        红线内代码，已登记 {r["claim"].get("id")}'
+                                 f'（{r["claim"].get("by") or "?"}）',
+                                 f'        code inside a red line, claimed as '
+                                 f'{r["claim"].get("id")} '
+                                 f'({r["claim"].get("by") or "?"})'))
                     else:
-                        print('        不在硬禁止范围')
+                        print(tr('        不在硬禁止范围',
+                                 '        outside the hard-block set'))
             else:
-                print(f'[gate] 拒绝 · {r["path"]}')
+                print(tr(f'[gate] 拒绝 · {r["path"]}', f'[gate] blocked · {r["path"]}'))
                 for h in r['hard']:
-                    print(f'        硬禁止：{h}')
+                    print(tr(f'        硬禁止：{h}', f'        hard block: {h}'))
                 for s in r['soft']:
-                    print(f'        需登记：{s}')
-                print(f'        原因：{r["why"]}')
+                    print(tr(f'        需登记：{s}', f'        needs a claim: {s}'))
+                print(tr(f'        原因：{r["why"]}', f'        reason: {r["why"]}'))
                 if r['hard']:
-                    print('        硬禁止不接受登记放行——先把凭据作废、或把该文件从外发范围剔除。')
+                    print(tr('        硬禁止不接受登记放行——先把凭据作废、或把该文件从外发范围剔除。',
+                             '        A hard block cannot be cleared by a claim — revoke '
+                             'the credential, or drop the file from what you send.'))
                 else:
-                    print(f'        先登记：gov.py claim -m "外发理由" --impact "发给谁" '
-                          f'--ran "内容已核" -p "{r["path"]}"')
+                    print(tr(f'        先登记：gov.py claim -m "外发理由" --impact "发给谁" '
+                             f'--ran "内容已核" -p "{r["path"]}"',
+                             f'        claim first: gov.py claim -m "why it goes out" '
+                             f'--impact "who receives it" --ran "how you checked it" '
+                             f'-p "{r["path"]}"'))
         return 0 if not bad else 1
 
-    raise SystemExit(f'!! 不认识的门动作：{action}（edit / pack / send）')
+    raise SystemExit(tr(f'!! 不认识的门动作：{action}（edit / pack / send）',
+                        f'!! unknown gate action: {action} (edit / pack / send)'))

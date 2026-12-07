@@ -39,6 +39,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lib import common as C  # noqa: E402
+from lib.i18n import is_en, tr  # noqa: E402
+# 显示名统一从 labels 取，这里再导出一次：调用方（intake、面板）拿的是
+# tickets.state_label，多跳一层没有意义，反而容易两处各建一张表。
+from lib.labels import (BLOCK_ZH, KIND_ZH, OFFICER_ZH, ORIGIN_ZH,  # noqa: E402,F401
+                        STATE_ZH, block_label, kind_label, label_of,
+                        officer_label, origin_kind_label, state_label, zh_of)
 
 PATH = C.STATE_DIR / 'tickets.json'
 # 关单回写的流水。工单里记一句「回写：criteria 某条」等于没记——
@@ -66,9 +72,6 @@ FLOW = {
     'wontfix': ('notaken',),
 }
 RULE_TARGETS = ('criteria', 'redlines', 'none')
-STATE_ZH = {'fixing': '待修',
-            'verifying': '待验', 'notaken': '没接管', 'closed': '已关',
-            'wontfix': '不修'}
 # 「已结」只算真结的两种；notaken 是未结，别把它并进已结里骗自己。
 DONE_STATES = ('closed', 'wontfix')
 
@@ -80,28 +83,12 @@ DONE_STATES = ('closed', 'wontfix')
 # 建单时直接标「可动手」，等于替人做了决定。
 # 和人写的单一样，这只做标注：标了 review 也能开工、能关单，缺标不挡流程。
 BLOCKS = ('ready', 'review', 'external', 'rule', 'record')
-BLOCK_ZH = {'ready': '可动手', 'review': '等复核', 'external': '等人',
-            'rule': '等口径', 'record': '等登记'}
-
-# 两类工单分开看，因为处置代价不同：
-#   bug  = 东西不对，不修就会出错（泄漏、漂移、假绿、未登记改动）
-#   tune = 东西对但不够好（体积、可迁移性、文档、覆盖率）
-# 混在一张表里，「还有 12 单」这个数会让人以为有 12 个 bug。
 KINDS = ('bug', 'tune')
-KIND_ZH = {'bug': 'Bug', 'tune': '调优'}
 TUNE_HINTS = ('product-', 'bloat', 'cleanup-', 'mutation-off', 'goal-gap')
 _SEVERITY_ORDER = {'high': 0, 'mid': 1, 'low': 2}
-
-# 来源：每张单都必须说得清是从哪来的。
-#   patrol 巡检（某官某轮）、dialog 对话（AI 助手记的）、manual 手记。
-# 没有这一栏，「这条谁提的、还成不成立」就只能靠记忆，而记忆一定会漏。
-ORIGIN_ZH = {'patrol': '巡检', 'dialog': '对话', 'manual': '手记', 'review': '复盘'}
 _SRC_OFFICER = {'alignwatch': 'align', 'gate': 'guard', 'security': 'security',
                 'redline': 'redline', 'tester': 'tester', 'review': 'review',
                 'cleaner': 'cleaner', 'align': 'align', 'product': 'product'}
-_OFFICER_ZH = {'redline': '红线官', 'guard': '守门官', 'security': '信息安全官',
-               'tester': '测试官', 'review': '复盘官', 'cleaner': '保洁官',
-               'align': '对齐官', 'product': '产品官'}
 
 
 def infer_kind(source='', code='', title=''):
@@ -174,20 +161,44 @@ def origin_of(t):
     officer = _SRC_OFFICER.get(src, '')
     if officer:
         return {'kind': 'patrol', 'officer': officer,
-                'officer_name': _OFFICER_ZH.get(officer, officer),
+                'officer_name': officer_label(officer),
                 'ref': (t or {}).get('source') or '', 'at': (t or {}).get('opened_at') or '',
-                'label': f'巡检 · {_OFFICER_ZH.get(officer, officer)}（旧单推断）',
+                'label': tr(f'巡检 · {officer_label(officer)}（旧单推断）',
+                            f'patrol · {officer_label(officer)} (inferred from an old ticket)'),
                 'backfilled': True}
     return {'kind': 'manual', 'ref': (t or {}).get('source') or '',
             'at': (t or {}).get('opened_at') or '',
-            'label': (f'手记 · {(t or {}).get("opened_by") or "未记"}（旧单推断）'
+            'label': (tr(f'手记 · {(t or {}).get("opened_by") or "未记"}（旧单推断）',
+                         f'note · {(t or {}).get("opened_by") or "unrecorded"} '
+                         f'(inferred from an old ticket)')
                       if (t or {}).get('source') in ('', None) else
-                      f'手记 · {(t or {}).get("source")}（旧单推断）'),
+                      tr(f'手记 · {(t or {}).get("source")}（旧单推断）',
+                         f'note · {(t or {}).get("source")} (inferred from an old ticket)')),
             'backfilled': True}
 
 
 def origin_label(t):
-    return (origin_of(t) or {}).get('label') or '—'
+    """来源的显示名。
+
+    老单的 label 是建单时写死的中文，英文模式下不能直接拿它顶上——
+    英文报告里冒出一行中文，读的人会以为这工具只翻了一半。
+    所以没有 label_en 就按结构化字段现拼一句；新单建单时两种标签一起写。
+    """
+    o = origin_of(t) or {}
+    if not is_en():
+        return o.get('label') or '—'
+    if o.get('label_en'):
+        return o['label_en']
+    kind = o.get('kind') or 'manual'
+    who = officer_label(o.get('officer') or '') if o.get('officer') else ''
+    ref = o.get('ref') or ''
+    if kind == 'patrol':
+        s = f'patrol · {who or ref or "?"}'
+    elif kind in ('dialog', 'review'):
+        s = f'{origin_kind_label(kind)} · {ref or "?"}'
+    else:
+        s = f'note · {ref or o.get("opened_by") or "?"}'
+    return s + (' (inferred from an old ticket)' if o.get('backfilled') else '')
 
 
 def origin_kind(t):
@@ -430,7 +441,11 @@ def new(title, source='', code='', severity='mid', refs=None,
     if not o.get('kind'):
         o['kind'] = 'manual'
     if not o.get('label'):
-        o['label'] = f'手记 · {by or "未记"}'
+        o['label'] = f'手记 · {by or "未记"}'          # i18n: ok —— 落盘字段写中文
+    if not o.get('label_en'):
+        # 两种标签一起写：单子是长期存在的，而语言是当下的选择。
+        # 只写一种，半年后切语言，历史单的来源就会显示成另一种语言。
+        o['label_en'] = f'note · {by or "unrecorded"}'
     if not o.get('at'):
         o['at'] = C.now_iso()
     if not o.get('ref'):
@@ -458,7 +473,9 @@ def new(title, source='', code='', severity='mid', refs=None,
         # 2026-11-25 取消签单：建单的人就是认下这条的人（new --by，或巡检
         # 自动建单记 intake）。这里只留一条痕，不再要第二遍签名。
         'decision': {'by': by, 'at': C.now_iso(),
-                     'why': '立单即认下（签单环节已取消，2026-11-25）'},
+                     'why': '立单即认下（签单环节已取消，2026-11-25）',  # i18n: ok
+                     'why_en': 'filing is taking it on (the signature step was removed '
+                               'on 2026-11-25)'},
         'fix': {'by': '', 'at': '', 'claim': '', 'note': '', 'paths': []},
         # 卡在哪：只标注，不当门禁用。'' 就是「还没人看出来卡在哪」。
         'block': {'code': block if block in BLOCK_ZH else '',
@@ -482,9 +499,11 @@ def move(t, to):
     if cur in ('proposed', 'signed'):
         cur = 'fixing'
     if to not in FLOW.get(cur, ()):
-        allow = '、'.join(FLOW.get(cur, ())) or '无（终态）'
-        raise SystemExit(f'!! {t["id"]} 现在是「{STATE_ZH.get(cur, cur)}」，'
-                         f'不能直接到「{STATE_ZH.get(to, to)}」。允许：{allow}')
+        allow = tr('、', ', ').join(FLOW.get(cur, ())) or tr('无（终态）', 'none (final state)')
+        raise SystemExit(tr(f'!! {t["id"]} 现在是「{state_label(cur)}」，'
+                            f'不能直接到「{state_label(to)}」。允许：{allow}',
+                            f'!! {t["id"]} is "{state_label(cur)}", and cannot go straight '
+                            f'to "{state_label(to)}". Allowed: {allow}'))
     t['state'] = to
     return t
 
@@ -539,7 +558,7 @@ def claim_state(claim):
         return True, ''
     try:
         if datetime.strptime(exp, '%Y-%m-%dT%H:%M:%S') < datetime.now():
-            return False, f'该登记已于 {exp} 过期'
+            return False, tr(f'该登记已于 {exp} 过期', f'that claim expired at {exp}')
     except ValueError:
         return True, ''
     return True, ''
@@ -616,33 +635,48 @@ def close_gaps(t, live=None):
     """
     gaps = []
     if not (t['fix'].get('claim') or '').strip():
-        gaps.append('没有 claim 登记（改动必须留痕，否则事后证明不了是谁改的）')
+        gaps.append(tr('没有 claim 登记（改动必须留痕，否则事后证明不了是谁改的）',
+                       'no claim on record (a change with no trace cannot be '
+                       'attributed afterwards)'))
     if (t['verify'].get('last_result') or '') != 'pass':
-        gates = '回归没跑过' if not t['verify'].get('last_run') else \
-            f'回归上次结果 {t["verify"].get("last_result")}'
+        gates = (tr('回归没跑过', 'the regression has never been run')
+                 if not t['verify'].get('last_run') else
+                 tr(f'回归上次结果 {t["verify"].get("last_result")}',
+                    f'the regression last came out {t["verify"].get("last_result")}'))
         gaps.append(gates)
     if is_toy_cmd((t['verify'] or {}).get('cmd')):
-        gaps.append(f'回归命令是占位符（{t["verify"]["cmd"]}）：它永远通过，'
-                    '证明不了修好了。换成能复现原问题的那条命令')
+        gaps.append(tr(f'回归命令是占位符（{t["verify"]["cmd"]}）：它永远通过，'
+                       '证明不了修好了。换成能复现原问题的那条命令',
+                       f'the regression command is a placeholder ({t["verify"]["cmd"]}): '
+                       'it always passes, so it proves nothing. Use the command that '
+                       'reproduces the original problem'))
     rb = t.get('rule_back') or {}
     target = (rb.get('target') or '').strip()
     if target not in RULE_TARGETS:
-        gaps.append('没回写规则（criteria / redlines / none 三选一）')
+        gaps.append(tr('没回写规则（criteria / redlines / none 三选一）',
+                       'no write-back target (pick one of criteria / redlines / none)'))
     elif target == 'none':
         if not (rb.get('reason') or '').strip():
-            gaps.append('回写选了 none 但没写理由')
+            gaps.append(tr('回写选了 none 但没写理由',
+                           'write-back is none but no reason is given'))
     elif not (rb.get('entry') or '').strip():
         # 只选了去向、没写哪一条 = 纸面回写。backlog 那边见 entry 为空直接跳过，
         # 于是「待并入」显示 0，看着像已并入判据（2026-12-02 实证：T-0122 关单
         # 时用 -m 而不是 --entry，流水里 target=criteria、entry 空，谁都没报）。
-        gaps.append('回写只选了去向（%s），没写加哪一条：用 --entry "规则原文"' % target)
+        gaps.append(tr('回写只选了去向（%s），没写加哪一条：用 --entry "规则原文"' % target,
+                       'write-back names a target (%s) but not the rule itself: '
+                       'use --entry "the rule sentence"' % target))
     if not t.get('force'):
         hit = live_conflicts(t, live)
         if hit:
-            who = '、'.join(sorted({h['name'] for h in hit}))
-            gaps.append(f'这条结论在最新一轮里还在（{who} · {hit[0]["title"][:40]}）。'
-                        '单可以关，问题没消失——真修掉，或 wontfix 写明代价；'
-                        '确认这次关的是别的东西，加 --force')
+            who = tr('、', ', ').join(sorted({h['name'] for h in hit}))
+            gaps.append(tr(f'这条结论在最新一轮里还在（{who} · {hit[0]["title"][:40]}）。'
+                           '单可以关，问题没消失——真修掉，或 wontfix 写明代价；'
+                           '确认这次关的是别的东西，加 --force',
+                           f'this finding is still in the latest round ({who} · '
+                           f'{hit[0]["title"][:40]}). The ticket can close, the problem '
+                           'has not gone away — fix it for real, or wontfix it and name '
+                           'the cost; if you are closing something else, add --force'))
     return gaps
 
 
@@ -667,11 +701,11 @@ def block_of(t):
     return code if code in BLOCK_ZH else ''
 
 
-def block_zh(t):
+def block_cell(t):
     """列表里那一格。已结的单不再显示卡点——结了的单没有「卡在哪」这回事。"""
     if (t.get('state') or '') in DONE_STATES:
         return '—'
-    return BLOCK_ZH.get(block_of(t), '—')
+    return block_label(block_of(t)) if block_of(t) else '—'
 
 
 def _norm_state(t):
@@ -709,9 +743,13 @@ def open_tickets(d):
 def _require(d, tid):
     t = get(d, tid)
     if not t:
-        raise SystemExit(f'!! 没有工单 {tid}。先看：gov.py ticket list\n'
-                         '   已修／不修的单会当场从池里删除，历史整单在 '
-                         'state/deleted_tickets.jsonl（可查关单理由与回写去向）。')
+        raise SystemExit(tr(f'!! 没有工单 {tid}。先看：gov.py ticket list\n'
+                            '   已修／不修的单会当场从池里删除，历史整单在 '
+                            'state/deleted_tickets.jsonl（可查关单理由与回写去向）。',
+                            f'!! no ticket {tid}. Start with: gov.py ticket list\n'
+                            '   Fixed and wontfix tickets are removed from the pool on the '
+                            'spot; the full record stays in state/deleted_tickets.jsonl '
+                            '(closing reason and write-back target included).'))
     return t
 
 
@@ -773,27 +811,36 @@ def review_ticket(tid, verdict, why='', by='human'):
     理由是 X」。否决理由不落盘，下个月同一张单再来，人得重新想一遍为什么否。
     """
     if verdict not in ('accept', 'reject'):
-        raise SystemExit('!! 复核要给结论：--accept（接下）或 --reject（驳回）')
+        raise SystemExit(tr('!! 复核要给结论：--accept（接下）或 --reject（驳回）',
+                            '!! a review needs a verdict: --accept or --reject'))
     why = (why or '').strip()
     if verdict == 'reject' and not why:
-        raise SystemExit('!! 驳回必须写理由：-m "为什么这条不该修、代价是什么"')
+        raise SystemExit(tr('!! 驳回必须写理由：-m "为什么这条不该修、代价是什么"',
+                            '!! a rejection needs a reason: -m "why this should not be '
+                            'fixed, and what it costs"'))
     d = load()
     t = _require(d, tid)
     if (t.get('state') or '') in DONE_STATES:
-        raise SystemExit('!! %s 已经结了（%s），复核没有对象' % (tid, t.get('state')))
+        raise SystemExit(tr('!! %s 已经结了（%s），复核没有对象' % (tid, state_label(t.get('state'))),
+                            '!! %s is already %s — there is nothing left to review'
+                            % (tid, state_label(t.get('state')))))
     _log_review(t, verdict, why, by)
 
     if verdict == 'accept':
         t['block'] = {'code': 'ready',
-                      'note': ('复核通过：%s' % why) if why else '复核通过',
+                      'note': (tr('复核通过：%s' % why, 'review passed: %s' % why)
+                               if why else tr('复核通过', 'review passed')),
                       'by': by, 'at': C.now_iso()}
         t['review'] = {'verdict': 'accept', 'why': why, 'by': by,
                        'at': C.now_iso()}
         save(d)
-        print('%s 复核通过，卡点改为「可动手」：%s' % (tid, t.get('title') or ''))
+        print(tr('%s 复核通过，卡点改为「可动手」：%s' % (tid, t.get('title') or ''),
+                 '%s accepted, stuck-on is now "ready to start": %s'
+                 % (tid, t.get('title') or '')))
         if why:
-            print('  理由：%s' % why)
-        print('  下一步：gov.py ticket start %s' % tid)
+            print(tr('  理由：%s' % why, '  reason: %s' % why))
+        print(tr('  下一步：gov.py ticket start %s' % tid,
+                 '  next: gov.py ticket start %s' % tid))
         return 0
 
     # 驳回：先记记忆再走 wontfix（wontfix 会把单从池里删掉）。
@@ -804,13 +851,19 @@ def review_ticket(tid, verdict, why='', by='human'):
     t['rule_back'] = t.get('rule_back') or {}
     t['rule_back']['reason'] = why
     save(d)
-    print('%s 复核驳回：%s' % (tid, t.get('title') or ''))
-    print('  理由：%s' % why)
+    print(tr('%s 复核驳回：%s' % (tid, t.get('title') or ''),
+             '%s rejected: %s' % (tid, t.get('title') or '')))
+    print(tr('  理由：%s' % why, '  reason: %s' % why))
     if remembered:
-        print('  已记入否决记忆（%s）：同样的问题不再自动建单，'
-              '除非数量涨到当时的 1.2 倍以上' % (t.get('code') or ''))
+        print(tr('  已记入否决记忆（%s）：同样的问题不再自动建单，'
+                 '除非数量涨到当时的 1.2 倍以上' % (t.get('code') or ''),
+                 '  recorded in the rejection memory (%s): the same finding will not be '
+                 'filed again automatically unless the count grows past 1.2x'
+                 % (t.get('code') or '')))
     else:
-        print('  这张单没有 code，记不住否决——下次体检还会再建一次')
+        print(tr('  这张单没有 code，记不住否决——下次体检还会再建一次',
+                 '  this ticket has no code, so the rejection cannot be remembered — '
+                 'the next check will file it again'))
     hard_delete(d, tid, by)
     save(d)
     return 0
@@ -836,20 +889,32 @@ def cmd(action, tid=None, **kw):
             rows = [t for t in rows
                     if (t.get('state') not in DONE_STATES) and block_of(t) == want_block]
         if not rows:
-            print('工单池是空的。发现要处置的问题时：gov.py ticket new -t "一句话"')
+            print(tr('工单池是空的。发现要处置的问题时：gov.py ticket new -t "一句话"',
+                     'The pool is empty. When something needs handling: '
+                     'gov.py ticket new -t "one sentence"'))
             return 0
-        print(f'{"编号":8}{"类":6}{"状态":7}{"卡点":4}{"来源":20}{"标题"}')
+        if is_en():
+            print(f'{"id":8}{"kind":7}{"state":11}{"stuck":24}{"source":22}title')
+        else:
+            print(f'{"编号":8}{"类":6}{"状态":7}{"卡点":4}{"来源":20}{"标题"}'
+                  )                                        # i18n: ok —— 英文表头在上一个分支
         print('-' * 90)
         for t in rows:
-            print(f'{t["id"]:8}{KIND_ZH.get(kind_of(t), ""):5}'
-                  f'{STATE_ZH.get(_norm_state(t), _norm_state(t)):6}'
-                  f'{block_zh(t):4}'
-                  f'{origin_label(t)[:18]:20}{t.get("title", "")[:40]}')
+            if is_en():
+                print(f'{t["id"]:8}{kind_label(kind_of(t)):7}'
+                      f'{state_label(_norm_state(t)):11}{block_cell(t):24}'
+                      f'{origin_label(t)[:20]:22}{t.get("title", "")[:40]}')
+            else:
+                print(f'{t["id"]:8}{kind_label(kind_of(t)):5}'
+                      f'{state_label(_norm_state(t)):6}'
+                      f'{block_cell(t):4}'
+                      f'{origin_label(t)[:18]:20}{t.get("title", "")[:40]}')
         print('-' * 90)
         for k in KINDS:
             s = stats_kind(d, k)
-            bits = ' / '.join(f'{STATE_ZH[x]} {v}' for x, v in s.items() if v)
-            print(f'{KIND_ZH[k]}：{bits or "无"}')
+            bits = ' / '.join(f'{state_label(x)} {v}' for x, v in s.items() if v)
+            print(tr(f'{kind_label(k)}：{bits or "无"}',
+                     f'{kind_label(k)}: {bits or "none"}'))
         # 卡点汇总只算未结：结了的单没有「卡在哪」。
         live = open_tickets(d)
         tally = {k: 0 for k in BLOCKS}
@@ -860,9 +925,11 @@ def cmd(action, tid=None, **kw):
                 tally[c] += 1
             else:
                 unmarked += 1
-        bits = ' / '.join(f'{BLOCK_ZH[k]} {tally[k]}' for k in BLOCKS if tally[k])
-        tail = f'　·　未标 {unmarked} 张（标了才知道哪张今天就能收）' if unmarked else ''
-        print(f'卡点：{bits or "无"}{tail}')
+        bits = ' / '.join(f'{block_label(k)} {tally[k]}' for k in BLOCKS if tally[k])
+        tail = (tr(f'　·　未标 {unmarked} 张（标了才知道哪张今天就能收）',
+                   f' · {unmarked} unmarked (marking is how you see what can close today)')
+                if unmarked else '')
+        print(tr(f'卡点：{bits or "无"}{tail}', f'stuck on: {bits or "none"}{tail}'))
         return 0
 
     if action == 'audit':
@@ -882,34 +949,46 @@ def cmd(action, tid=None, **kw):
             if t.get('state') == 'closed':
                 hit = live_conflicts(t, rows)
                 if hit:
-                    why.append(f'已关但结论还在：{hit[0]["title"][:44]}')
+                    why.append(tr(f'已关但结论还在：{hit[0]["title"][:44]}',
+                                  f'closed, but the finding is still there: '
+                                  f'{hit[0]["title"][:44]}'))
             if is_toy_cmd((t.get('verify') or {}).get('cmd')):
-                why.append(f'回归是占位符：{t["verify"]["cmd"]}')
+                why.append(tr(f'回归是占位符：{t["verify"]["cmd"]}',
+                              f'the regression is a placeholder: {t["verify"]["cmd"]}'))
             o = origin_of(t)
             if (o.get('kind') or '') not in ORIGIN_ZH or not (o.get('ref') or '').strip():
-                why.append('来源不明：origin 缺 kind 或 ref，说不出这条从哪来')
+                why.append(tr('来源不明：origin 缺 kind 或 ref，说不出这条从哪来',
+                              'origin unknown: origin has no kind or no ref, so there is '
+                              'no saying where this came from'))
             if why:
                 bad.append((t, why))
         if not bad:
-            print('工单池自检通过：没有假关单，也没有占位回归。')
+            print(tr('工单池自检通过：没有假关单，也没有占位回归。',
+                     'Pool self-check passed: no fake closures, no placeholder regressions.'))
             return 0
-        print(f'工单池自检：{len(bad)} 单可疑')
+        print(tr(f'工单池自检：{len(bad)} 单可疑',
+                 f'Pool self-check: {len(bad)} suspicious ticket(s)'))
         for t, why in bad:
-            print(f'  {t["id"]}  {STATE_ZH.get(t["state"], t["state"])}  {t["title"][:40]}')
+            print(f'  {t["id"]}  {state_label(t["state"])}  {t["title"][:40]}')
             for w in why:
                 print(f'      - {w}')
-        print('\n处理：真修掉走 verify → close；确实不修，用 gov.py ticket wontfix 写明代价。')
+        print(tr('\n处理：真修掉走 verify → close；确实不修，用 gov.py ticket wontfix 写明代价。',
+                 '\nWhat to do: fix it for real and go verify → close; if it truly will not '
+                 'be fixed, use gov.py ticket wontfix and name the cost.'))
         return 1
 
     if action == 'pick':
         rows = latest_findings()
         if not rows:
-            print('没有待决策的发现。先 gov.py run --live。')
+            print(tr('没有待决策的发现。先 gov.py run --live。',
+                     'Nothing is waiting on a decision. Run gov.py run --live first.'))
             return 0
-        print(f'最新一轮共 {len(rows)} 条待人决策。挑一条立单：gov.py ticket new --pick N')
+        print(tr(f'最新一轮共 {len(rows)} 条待人决策。挑一条立单：gov.py ticket new --pick N',
+                 f'{len(rows)} finding(s) waiting on a decision in the latest round. '
+                 'Pick one: gov.py ticket new --pick N'))
         for r in rows:
             k = infer_kind(r['officer'], r['code'], r['title'])
-            print(f'  {r["no"]:>2}  [{r["level"]}/{KIND_ZH[k]}] '
+            print(f'  {r["no"]:>2}  [{r["level"]}/{kind_label(k)}] '
                   f'{r["officer_name"]} · {r["title"][:52]}')
         return 0
 
@@ -920,7 +999,9 @@ def cmd(action, tid=None, **kw):
             try:
                 picked = rows[int(kw['pick']) - 1]
             except (ValueError, IndexError):
-                raise SystemExit(f'!! 没有第 {kw["pick"]} 条。先 gov.py ticket pick 看编号。')
+                raise SystemExit(tr(f'!! 没有第 {kw["pick"]} 条。先 gov.py ticket pick 看编号。',
+                                    f'!! there is no finding #{kw["pick"]}. '
+                                    'Run gov.py ticket pick to see the numbers.'))
         # 挑单时无论有没有自带标题，来源/代码/路径都要带过来。
         # 原来条件是 `picked and not kw.get('title')`：面板传了 -t 就整段跳过，
         # 结果从巡检挑来的单记成「手记」，路径也丢了。
@@ -937,7 +1018,8 @@ def cmd(action, tid=None, **kw):
                       'officer_name': picked['officer_name'],
                       'code': picked['code'],
                       'ref': f'{picked["officer"]}:{picked["code"]}',
-                      'label': f'巡检 · {picked["officer_name"]}（挑单）',
+                      'label': f'巡检 · {picked["officer_name"]}（挑单）',  # i18n: ok
+                      'label_en': f'patrol · {picked["officer_name"]} (picked from a round)',
                       'at': C.now_iso(), 'evidence': (picked['detail'] or '')[:400]}
         elif kw.get('source'):
             # 手工 --from 也尽量认出是哪一官，认不出就老实记手记。
@@ -945,26 +1027,35 @@ def cmd(action, tid=None, **kw):
             officer = _SRC_OFFICER.get(src)
             if officer:
                 origin = {'kind': 'patrol', 'officer': officer,
-                          'officer_name': _OFFICER_ZH.get(officer, officer),
+                          'officer_name': officer_label(officer),
                           'code': kw.get('code') or '',
                           'ref': kw['source'],
-                          'label': f'巡检 · {_OFFICER_ZH.get(officer, officer)}（手工录入）',
+                          'label': f'巡检 · {zh_of(OFFICER_ZH.get(officer, officer))}'
+                                   '（手工录入）',          # i18n: ok —— 落盘写中文
+                          'label_en': f'patrol · {officer_label(officer)} (entered by hand)',
                           'at': C.now_iso()}
         if not kw.get('title'):
-            raise SystemExit('!! 缺标题：gov.py ticket new -t "一句话说清要修什么"' +
-                             ' 或 gov.py ticket new --pick 3')
+            raise SystemExit(tr('!! 缺标题：gov.py ticket new -t "一句话说清要修什么"'
+                                ' 或 gov.py ticket new --pick 3',
+                                '!! no title: gov.py ticket new -t "what needs fixing, '
+                                'in one sentence" or gov.py ticket new --pick 3'))
         t = new(kw['title'], source=kw.get('source') or '', code=kw.get('code') or '',
                 severity=kw.get('severity') or 'mid', refs=kw.get('path') or [],
                 detail=kw.get('message') or '', by=kw.get('by') or 'human',
                 kind=kw.get('kind') or '', page=kw.get('page') or '',
                 origin=origin, block=kw.get('block') or '')
-        print(f'已立案 {t["id"]}［{KIND_ZH.get(t["kind"], t["kind"])}］：{t["title"]}（待修）')
+        print(tr(f'已立案 {t["id"]}［{kind_label(t["kind"])}］：{t["title"]}（待修）',
+                 f'Filed {t["id"]} [{kind_label(t["kind"])}]: {t["title"]} (open)'))
         if kw.get('block') in BLOCK_ZH:
-            print(f'  卡点：{BLOCK_ZH[kw["block"]]}')
+            print(tr(f'  卡点：{block_label(kw["block"])}',
+                     f'  stuck on: {block_label(kw["block"])}'))
         else:
-            print(f'  没写卡在哪。标一下，列表才看得出哪张现在就能收：'
-                  f'gov.py ticket block {t["id"]} --as ready|external|rule|record -m "…"')
-        print(f'  开工：gov.py ticket start {t["id"]}')
+            print(tr('  没写卡在哪。标一下，列表才看得出哪张现在就能收：'
+                     f'gov.py ticket block {t["id"]} --as ready|external|rule|record -m "…"',
+                     '  No stuck-on note. Mark one so the list shows what can close today: '
+                     f'gov.py ticket block {t["id"]} --as ready|external|rule|record -m "…"'))
+        print(tr(f'  开工：gov.py ticket start {t["id"]}',
+                 f'  start: gov.py ticket start {t["id"]}'))
         return 0
 
     if action == 'show':
@@ -973,55 +1064,83 @@ def cmd(action, tid=None, **kw):
         fx = t.get('fix') or {}
         vf = t.get('verify') or {}
         print(f'{t["id"]}  {t["title"]}')
-        print(f'  类别：{KIND_ZH.get(kind_of(t), kind_of(t))}（{kind_of(t)}）')
-        print(f'  状态：{STATE_ZH.get(t["state"], t["state"])}（{t["state"]}）')
+        print(tr(f'  类别：{kind_label(kind_of(t))}（{kind_of(t)}）',
+                 f'  kind: {kind_label(kind_of(t))} ({kind_of(t)})'))
+        print(tr(f'  状态：{state_label(t["state"])}（{t["state"]}）',
+                 f'  state: {state_label(t["state"])} ({t["state"]})'))
         b = t.get('block') or {}
         if t['state'] not in DONE_STATES:
-            line = f'  卡点：{block_zh(t)}'
+            line = f'  {tr("卡点：", "stuck on: ")}{block_cell(t)}'
             if b.get('note'):
-                line += f'　{b["note"]}'
+                line += tr('　', ' ') + b['note']
             if b.get('by'):
-                line += f'（{b["by"]} @ {b.get("at")}）'
+                line += tr(f'（{b["by"]} @ {b.get("at")}）',
+                           f' ({b["by"]} @ {b.get("at")})')
             print(line)
         o = origin_of(t)
-        print(f'  来源：{o.get("label") or "—"}（{o.get("kind")} · {o.get("ref") or "—"}）'
-              + ('  [旧单推断]' if o.get('backfilled') else ''))
+        print(tr(f'  来源：{origin_label(t)}（{o.get("kind")} · {o.get("ref") or "—"}）'
+                 + ('  [旧单推断]' if o.get('backfilled') else ''),
+                 f'  origin: {origin_label(t)} ({o.get("kind")} · '
+                 f'{o.get("ref") or "—"})'
+                 + ('  [inferred from an old ticket]' if o.get('backfilled') else '')))
         if o.get('officer') or o.get('code'):
-            print(f'        官：{o.get("officer_name") or o.get("officer") or "—"}'
-                  f'  代码：{o.get("code") or t.get("code") or "—"}')
+            print(tr(f'        官：{o.get("officer_name") or o.get("officer") or "—"}'
+                     f'  代码：{o.get("code") or t.get("code") or "—"}',
+                     f'        officer: {o.get("officer_name") or o.get("officer") or "—"}'
+                     f'  code: {o.get("code") or t.get("code") or "—"}'))
         if o.get('quote'):
-            print(f'        原话：{o["quote"]}')
+            print(tr(f'        原话：{o["quote"]}', f'        quote: {o["quote"]}'))
         v = o.get('verified') or {}
         if v:
-            print(f'        机器验真：{v.get("verdict")} @ {v.get("at")}'
-                  f'  {", ".join(x.get("note", "") for x in v.get("checks") or [])}')
+            print(tr(f'        机器验真：{v.get("verdict")} @ {v.get("at")}',
+                     f'        machine check: {v.get("verdict")} @ {v.get("at")}')
+                  + f'  {", ".join(x.get("note", "") for x in v.get("checks") or [])}')
         if o.get('confirmed_by'):
-            print(f'        人确认：{o["confirmed_by"]} @ {o.get("confirmed_at")}')
+            print(tr(f'        人确认：{o["confirmed_by"]} @ {o.get("confirmed_at")}',
+                     f'        confirmed by a person: {o["confirmed_by"]} @ '
+                     f'{o.get("confirmed_at")}'))
         days = age_days(t)
-        print(f'  开启：{t.get("opened_at")}' +
-              (f'（已 {days:.1f} 天）' if days is not None else ''))
+        print(tr(f'  开启：{t.get("opened_at")}', f'  opened: {t.get("opened_at")}') +
+              (tr(f'（已 {days:.1f} 天）', f' ({days:.1f} days ago)')
+               if days is not None else ''))
         if t.get('detail'):
-            print(f'  说明：{t["detail"]}')
+            print(tr(f'  说明：{t["detail"]}', f'  detail: {t["detail"]}'))
         if t['decision'].get('by'):
-            print(f'  认下：{t["decision"]["by"]} @ {t["decision"].get("at")}'
-                  f'  理由：{t["decision"].get("why") or ""}')
+            dwhy = ((t['decision'].get('why_en') or t['decision'].get('why') or '')
+                    if is_en() else (t['decision'].get('why') or ''))
+            print(tr(f'  认下：{t["decision"]["by"]} @ {t["decision"].get("at")}'
+                     f'  理由：{dwhy}',
+                     f'  taken on by: {t["decision"]["by"]} @ '
+                     f'{t["decision"].get("at")}  why: {dwhy}'))
         if fx.get('claim'):
-            print(f'  改动：{fx["claim"]} @ {fx.get("at")}  （{fx.get("by") or "未记"}）'
-                  f'  {fx.get("note") or ""}')
+            print(tr(f'  改动：{fx["claim"]} @ {fx.get("at")}  （{fx.get("by") or "未记"}）',
+                     f'  change: {fx["claim"]} @ {fx.get("at")}  '
+                     f'({fx.get("by") or "unrecorded"})')
+                  + f'  {fx.get("note") or ""}')
         # 「不修」「没接管」的理由是这两态唯一的实质内容，不打印等于单子上只剩一个状态词。
         wf = t.get('wontfix') or {}
         if wf.get('why'):
-            print(f'  不修：{wf["why"]}（{wf.get("by") or "—"} @ {wf.get("at") or "—"}）')
+            print(tr(f'  不修：{wf["why"]}（{wf.get("by") or "—"} @ {wf.get("at") or "—"}）',
+                     f'  wontfix: {wf["why"]} ({wf.get("by") or "—"} @ '
+                     f'{wf.get("at") or "—"})'))
         nt = t.get('notaken') or {}
         if nt.get('why'):
-            print(f'  没接管：{nt["why"]}（{nt.get("by") or "—"} @ {nt.get("at") or "—"}）')
+            print(tr(f'  没接管：{nt["why"]}（{nt.get("by") or "—"} @ {nt.get("at") or "—"}）',
+                     f'  not taken: {nt["why"]} ({nt.get("by") or "—"} @ '
+                     f'{nt.get("at") or "—"})'))
         if vf.get('cmd'):
-            print(f'  回归：{vf["cmd"]}  上次 {vf.get("last_run") or "未跑"} → {vf.get("last_result") or "—"}')
+            print(tr(f'  回归：{vf["cmd"]}  上次 {vf.get("last_run") or "未跑"} → '
+                     f'{vf.get("last_result") or "—"}',
+                     f'  regression: {vf["cmd"]}  last run '
+                     f'{vf.get("last_run") or "never"} → '
+                     f'{vf.get("last_result") or "—"}'))
         if rb.get('target'):
-            print(f'  回写：{rb["target"]} {rb.get("entry") or ""} {rb.get("reason") or ""}')
+            print(tr(f'  回写：{rb["target"]} {rb.get("entry") or ""} {rb.get("reason") or ""}',
+                     f'  write-back: {rb["target"]} {rb.get("entry") or ""} '
+                     f'{rb.get("reason") or ""}'))
         gaps = close_gaps(t)
         if t['state'] == 'verifying' and gaps:
-            print('  还差（不能关）：')
+            print(tr('  还差（不能关）：', '  still missing (cannot close):'))
             for g in gaps:
                 print(f'    - {g}')
         return 0
@@ -1032,22 +1151,32 @@ def cmd(action, tid=None, **kw):
         # 只标注，不改状态、不挡开工。要的是「为什么停在这儿」，不是再一道关。
         code = (kw.get('block') or '').strip()
         if code not in BLOCK_ZH:
-            raise SystemExit('!! 卡点只有四种：' +
-                             '、'.join(f'{k}（{v}）' for k, v in BLOCK_ZH.items()))
+            raise SystemExit(tr('!! 卡点只有四种：'
+                                + '、'.join(f'{k}（{label_of(v)}）'
+                                            for k, v in BLOCK_ZH.items()),
+                                '!! stuck-on takes one of: '
+                                + ', '.join(f'{k} ({label_of(v)})'
+                                            for k, v in BLOCK_ZH.items())))
         note = (kw.get('message') or '').strip()
         if not note:
-            raise SystemExit('!! 必须写一句卡在哪（等谁做什么、缺哪样东西）：-m "…"')
+            raise SystemExit(tr('!! 必须写一句卡在哪（等谁做什么、缺哪样东西）：-m "…"',
+                                '!! say what it is stuck on (who must do what, what is '
+                                'missing): -m "…"'))
         t['block'] = {'code': code, 'note': note,
                       'by': kw.get('by') or 'ai', 'at': C.now_iso()}
         save(d)
-        print(f'{t["id"]} 卡点记为「{BLOCK_ZH[code]}」：{note}')
+        print(tr(f'{t["id"]} 卡点记为「{block_label(code)}」：{note}',
+                 f'{t["id"]} stuck-on set to "{block_label(code)}": {note}'))
         return 0
 
     if action == 'sign':
         # 2026-11-25 取消签单（伙伴：「这个环节对我没什么意义」）。
         # 保留这个入口只为给老脚本一句人话，不再改任何状态——绝不半签半不签。
-        print(f'{t["id"]} 不需要签单：单子建出来就是「{STATE_ZH.get(t.get("state"), t.get("state"))}」。'
-              f'直接开工：gov.py ticket start {t["id"]}')
+        print(tr(f'{t["id"]} 不需要签单：单子建出来就是「{state_label(t.get("state"))}」。'
+                 f'直接开工：gov.py ticket start {t["id"]}',
+                 f'{t["id"]} needs no signature: a ticket is "{state_label(t.get("state"))}" '
+                 f'from the moment it is filed. Start here: '
+                 f'gov.py ticket start {t["id"]}'))
         return 0
 
     if action == 'start':
@@ -1056,13 +1185,19 @@ def cmd(action, tid=None, **kw):
         # 会抛「现在是待修，不能直接到待修」——而 new 的收尾提示写着
         # 「开工：gov.py ticket start」，等于每条新单照做就报一次错（2026-12-02 实证）。
         if t.get('state') == 'fixing':
-            print(f'{t["id"]} 已经是「待修」，直接改就行。改完先登记：'
-                  f'gov.py claim -m "改了什么" --impact "影响面" --ran "实跑" -p 路径')
+            print(tr(f'{t["id"]} 已经是「待修」，直接改就行。改完先登记：'
+                     f'gov.py claim -m "改了什么" --impact "影响面" --ran "实跑" -p 路径',
+                     f'{t["id"]} is already open — just make the change. Claim it first: '
+                     f'gov.py claim -m "what changed" --impact "blast radius" '
+                     f'--ran "what you ran" -p path'))
             return 0
         move(t, 'fixing')
         save(d)
-        print(f'{t["id"]} 开始改。改完先登记：gov.py claim -m "改了什么" --impact "影响面" '
-              f'--ran "实跑" -p 路径')
+        print(tr(f'{t["id"]} 开始改。改完先登记：gov.py claim -m "改了什么" '
+                 f'--impact "影响面" --ran "实跑" -p 路径',
+                 f'{t["id"]} is open. Claim the change when you are done: '
+                 f'gov.py claim -m "what changed" --impact "blast radius" '
+                 f'--ran "what you ran" -p path'))
         return 0
 
     if action == 'run':
@@ -1073,90 +1208,121 @@ def cmd(action, tid=None, **kw):
             t['state'] = 'fixing'          # 老单兼容，状态机里这两态已废
         if not cmdline:
             save(d)
-            print(f'{t["id"]} 没有绑定回归命令，已置为在改（fixing）。'
-                  f'要能跑，先登记：gov.py ticket verify {t["id"]} --cmd "..."')
+            print(tr(f'{t["id"]} 没有绑定回归命令，已置为在改（fixing）。'
+                     f'要能跑，先登记：gov.py ticket verify {t["id"]} --cmd "..."',
+                     f'{t["id"]} has no regression command, so it is just open (fixing). '
+                     f'To make it runnable, bind one: '
+                     f'gov.py ticket verify {t["id"]} --cmd "..."'))
             return 0
-        print(f'{t["id"]} 正在跑：{cmdline}')
+        print(tr(f'{t["id"]} 正在跑：{cmdline}', f'{t["id"]} running: {cmdline}'))
         rc, out, how = C.run_cmd(cmdline, cwd=C.GOV_HOME, timeout=1800)
         if how:
-            print(f'  起法：{how}')
+            print(tr(f'  起法：{how}', f'  launched as: {how}'))
         t['verify']['last_run'] = C.now_iso()
         t['verify']['last_result'] = 'pass' if rc == 0 else 'fail'
         if t['state'] == 'fixing':
             move(t, 'verifying')
         save(d)
         print(out[-2000:])
-        print(f'结果：{"通过" if rc == 0 else "失败"}（rc={rc}）')
+        print(tr(f'结果：{"通过" if rc == 0 else "失败"}（rc={rc}）',
+                 f'Result: {"pass" if rc == 0 else "fail"} (rc={rc})'))
         return 0
 
     if action == 'delete':
         t = hard_delete(d, tid, kw.get('by') or 'human')
         if not t:
-            raise SystemExit(f'!! 没有工单 {tid}')
+            raise SystemExit(tr(f'!! 没有工单 {tid}', f'!! no ticket {tid}'))
         save(d)
         rec = C.STATE_DIR / 'deleted_tickets.jsonl'
-        print(f'{tid} 已从工单池删除：{t.get("title")}')
-        print(f'  流水留在 {rec.as_posix()}')
+        print(tr(f'{tid} 已从工单池删除：{t.get("title")}',
+                 f'{tid} deleted from the pool: {t.get("title")}'))
+        print(tr(f'  流水留在 {rec.as_posix()}',
+                 f'  the record stays in {rec.as_posix()}'))
         return 0
 
     if action == 'submit':
         claim = (kw.get('claim') or '').strip()
         if not claim:
-            raise SystemExit('!! 缺 claim 编号：先跑 gov.py claim 拿编号，'
-                             '再 --claim cXXXXXX。没有登记不算改完。')
+            raise SystemExit(tr('!! 缺 claim 编号：先跑 gov.py claim 拿编号，'
+                                '再 --claim cXXXXXX。没有登记不算改完。',
+                                '!! no claim id: run gov.py claim first, then '
+                                '--claim cXXXXXX. Without a claim the change is not done.'))
         # 编号必须真在登记簿里。以前只查非空，等于这段留痕可以手写成任何字符串，
         # 事后拿它去 changes.json 对不上任何改动——三样证据里的「谁改的」就是假的。
         rec = claim_lookup(claim)
         if not rec:
-            raise SystemExit(
+            raise SystemExit(tr(
                 f'!! 登记簿里没有 {claim}。\n'
                 '   先登记再交：gov.py claim -m "改了什么" --impact "影响面" '
                 '--ran "实跑" -p 路径\n'
-                '   也可能是编号抄错，照登记簿里的 id 核一遍。')
+                '   也可能是编号抄错，照登记簿里的 id 核一遍。',
+                f'!! no {claim} in the claim registry.\n'
+                '   Claim first, then submit: gov.py claim -m "what changed" '
+                '--impact "blast radius" --ran "what you ran" -p path\n'
+                '   Or the id was copied wrong — check it against the registry.'))
         ok, why = claim_state(rec)
         if not ok:
-            raise SystemExit(f'!! {claim} 不能用来交单：{why}。\n'
-                             '   过期登记守门官也不认，重新 claim 一次再提交。')
+            raise SystemExit(tr(f'!! {claim} 不能用来交单：{why}。\n'
+                                '   过期登记守门官也不认，重新 claim 一次再提交。',
+                                f'!! {claim} cannot be used to submit: {why}.\n'
+                                '   The gate officer does not accept an expired claim '
+                                'either — claim again, then submit.'))
         paths = kw.get('path') or []
         if paths and not claim_paths_hit(rec, paths):
             # 不挡：一单可能同时改了登记范围外的东西，挡了会逼人把真改动拆单。
-            print(f'  ! 登记 {claim} 覆盖的路径不含 {paths}——'
-                  '守门官会把这部分算成未登记改动。')
+            print(tr(f'  ! 登记 {claim} 覆盖的路径不含 {paths}——'
+                     '守门官会把这部分算成未登记改动。',
+                     f'  ! claim {claim} does not cover {paths} — the gate officer will '
+                     'count that part as an unclaimed change.'))
         if t['state'] == 'signed':
             t['state'] = 'fixing'          # 老单兼容，签单环节已废
         move(t, 'verifying')
         # 面板提交不带 --by（只有一个 claim 输入框），不补就等于这单「谁改的」空着，
         # 而 claim 编号本身就是 changes.json 里的登记号——按它反查登记人，比留空诚实。
-        by = (kw.get('by') or '').strip() or claim_by(claim) or '未记'
+        by = (kw.get('by') or '').strip() or claim_by(claim) or '未记'   # i18n: ok
         t['fix'] = {'by': by, 'at': C.now_iso(), 'claim': claim,
                     'note': kw.get('message') or '', 'paths': paths}
         save(d)
-        print(f'{t["id"]} 已提交待验（{by}）。回归：gov.py ticket verify {t["id"]} --cmd "..." --run')
+        print(tr(f'{t["id"]} 已提交待验（{by}）。'
+                 f'回归：gov.py ticket verify {t["id"]} --cmd "..." --run',
+                 f'{t["id"]} submitted for verification ({by}). Regression: '
+                 f'gov.py ticket verify {t["id"]} --cmd "..." --run'))
         return 0
 
     if action == 'verify':
         if t['state'] not in ('verifying', 'fixing'):
-            raise SystemExit(f'!! {t["id"]} 现在是{t["state"]}，还没到验证阶段')
+            raise SystemExit(tr(f'!! {t["id"]} 现在是{state_label(t["state"])}，'
+                                '还没到验证阶段',
+                                f'!! {t["id"]} is {state_label(t["state"])} — '
+                                'not at the verification stage yet'))
         cmdline = (kw.get('cmd') or '').strip() or (t['verify'].get('cmd') or '').strip()
         if not cmdline:
-            raise SystemExit('!! 缺回归命令：--cmd "python tools/xxx.py"')
+            raise SystemExit(tr('!! 缺回归命令：--cmd "python tools/xxx.py"',
+                                '!! no regression command: --cmd "python tools/xxx.py"'))
         if is_toy_cmd(cmdline):
-            raise SystemExit(
+            raise SystemExit(tr(
                 f'!! 「{cmdline}」不算回归：它永远通过，复现不了原问题。\n'
                 '   写一条真能判的，例如 python tools/xxx.py --check，'
-                '修好前 rc!=0、修好后 rc==0。')
+                '修好前 rc!=0、修好后 rc==0。',
+                f'!! "{cmdline}" is not a regression: it always passes, so it cannot '
+                'reproduce the original problem.\n'
+                '   Write one that can actually decide, e.g. '
+                'python tools/xxx.py --check: rc!=0 before the fix, rc==0 after.'))
         t['verify']['cmd'] = cmdline
         if kw.get('run'):
             rc, out, how = C.run_cmd(cmdline, cwd=C.GOV_HOME, timeout=900)
             t['verify']['last_run'] = C.now_iso()
             t['verify']['last_result'] = 'pass' if rc == 0 else 'fail'
-            print(f'回归 {"通过" if rc == 0 else "失败"}（rc={rc}'
-                  + (f'，起法 {how}' if how else '') + '）')
+            print(tr(f'回归 {"通过" if rc == 0 else "失败"}（rc={rc}',
+                     f'Regression {"pass" if rc == 0 else "fail"} (rc={rc}')
+                  + (tr(f'，起法 {how}', f', launched as {how}') if how else '')
+                  + tr('）', ')'))
             print(out[-500:])
         else:
             t['verify']['last_run'] = C.now_iso()
             t['verify']['last_result'] = 'recorded'
-            print(f'已登记回归命令，未执行。加 --run 真跑一遍。')
+            print(tr('已登记回归命令，未执行。加 --run 真跑一遍。',
+                     'Regression command recorded, not run. Add --run to actually run it.'))
         if t['state'] == 'fixing':
             move(t, 'verifying')
         save(d)
@@ -1166,14 +1332,19 @@ def cmd(action, tid=None, **kw):
         # 重复关单是人最常见的误操作（尤其是关完顺手再敲一遍），
         # 直接 move 会抛「已关不能直接到已关」——那句话读起来像状态机坏了。
         if t.get('state') == 'closed':
-            print(f'{t["id"]} 已经关过了（{t.get("closed_at") or "—"}，'
-                  f'{t.get("closed_by") or "—"}）。不用再关。')
+            print(tr(f'{t["id"]} 已经关过了（{t.get("closed_at") or "—"}，'
+                     f'{t.get("closed_by") or "—"}）。不用再关。',
+                     f'{t["id"]} is already closed ({t.get("closed_at") or "—"}, '
+                     f'{t.get("closed_by") or "—"}). Nothing left to do.'))
             return 0
         rule = (kw.get('rule') or '').strip()
         if rule not in RULE_TARGETS:
-            raise SystemExit('!! 关单必须回答「这次给规则加哪一条」：'
-                             '--rule criteria|redlines|none，'
-                             '选 none 要加 --reason "为什么不加"')
+            raise SystemExit(tr('!! 关单必须回答「这次给规则加哪一条」：'
+                                '--rule criteria|redlines|none，'
+                                '选 none 要加 --reason "为什么不加"',
+                                '!! closing has to answer "which rule does this add": '
+                                '--rule criteria|redlines|none, and none needs '
+                                '--reason "why no rule"'))
         t['rule_back'] = {'target': rule, 'entry': kw.get('entry') or '',
                           'reason': kw.get('reason') or ''}
         # force 只放开「结论还在」这一条，不放开登记/回归/回写三条硬门槛。
@@ -1182,7 +1353,7 @@ def cmd(action, tid=None, **kw):
         t.pop('force', None)   # 不落盘：留一个 force=true 在单上，下次关就不用再问自己
         if gaps:
             save(d)
-            print('!! 关不了，还差：')
+            print(tr('!! 关不了，还差：', '!! cannot close yet, still missing:'))
             for g in gaps:
                 print(f'   - {g}')
             return 2
@@ -1191,16 +1362,22 @@ def cmd(action, tid=None, **kw):
         t['closed_by'] = kw.get('by') or 'human'
         save(d)
         log_rule_back(t, rule, kw.get('entry'), kw.get('reason'), t['closed_by'])
-        print(f'{t["id"]} 已关。回写去向：{rule} {kw.get("entry") or ""}')
+        print(tr(f'{t["id"]} 已关。回写去向：{rule} {kw.get("entry") or ""}',
+                 f'{t["id"]} closed. Write-back target: {rule} '
+                 f'{kw.get("entry") or ""}'))
         if rule != 'none':
-            print('  已记入待并入流水：gov.py backlog。')
-            print('  真写进判据才算完，否则关的是纸面。')
+            print(tr('  已记入待并入流水：gov.py backlog。',
+                     '  Recorded in the merge queue: gov.py backlog.'))
+            print(tr('  真写进判据才算完，否则关的是纸面。',
+                     '  It is only done once it is in the criteria; '
+                     'otherwise you closed paper.'))
         # ★2026-12-02 用户令：修完的单不再留在池子里等 purge，关单当场归档。
         #   删掉≠没发生过：整单（含 rule_back／closed_at）进 deleted_tickets.jsonl，
         #   `done_tickets()` 仍从流水读到它，判重不会因此复活。
         hard_delete(d, t['id'], kw.get('by') or 'human')
         save(d)
-        print('  已从工单池删除（流水 state/deleted_tickets.jsonl）')
+        print(tr('  已从工单池删除（流水 state/deleted_tickets.jsonl）',
+                 '  Removed from the pool (record in state/deleted_tickets.jsonl)'))
         return 0
 
     if action == 'notaken':
@@ -1209,7 +1386,9 @@ def cmd(action, tid=None, **kw):
         # 那三样是关单的门槛，用它卡「没接管」等于逼人回去走假关单。
         why = (kw.get('message') or '').strip()
         if not why:
-            raise SystemExit('!! 没接管必须写清哪一段没解决：-m "…"')
+            raise SystemExit(tr('!! 没接管必须写清哪一段没解决：-m "…"',
+                                '!! "not taken" needs a note on what is still unsolved: '
+                                '-m "…"'))
         t = _require(d, tid)
         move(t, 'notaken')
         t['notaken'] = {'by': kw.get('by') or 'human',
@@ -1222,13 +1401,18 @@ def cmd(action, tid=None, **kw):
             t['closed_at'] = ''
             t['closed_by'] = ''
         save(d)
-        print(f'{t["id"]} 记为「没接管」：{why}')
-        print('  它仍是未结项，会一直留在待办里；真解决后走正常开工—回归流程。')
+        print(tr(f'{t["id"]} 记为「没接管」：{why}',
+                 f'{t["id"]} marked "not taken": {why}'))
+        print(tr('  它仍是未结项，会一直留在待办里；真解决后走正常开工—回归流程。',
+                 '  It stays open and stays on the list; once it is really solved, '
+                 'go through the normal start → verify flow.'))
         return 0
 
     if action == 'wontfix':
         if not (kw.get('message') or '').strip():
-            raise SystemExit('!! 不修必须写理由：-m "为什么不修、代价是什么"')
+            raise SystemExit(tr('!! 不修必须写理由：-m "为什么不修、代价是什么"',
+                                '!! wontfix needs a reason: -m "why not, and what it '
+                                'costs"'))
         move(t, 'wontfix')
         t['rule_back'] = t.get('rule_back') or {}
         t['rule_back']['reason'] = kw['message']
@@ -1238,13 +1422,18 @@ def cmd(action, tid=None, **kw):
         t['wontfix'] = {'by': kw.get('by') or 'human', 'at': C.now_iso(),
                         'why': kw['message']}
         save(d)
-        print(f'{t["id"]} 标记不修：{kw["message"]}')
+        print(tr(f'{t["id"]} 标记不修：{kw["message"]}',
+                 f'{t["id"]} marked wontfix: {kw["message"]}'))
         # ★2026-12-02 用户令：不修的单也当场归档，不留在池子里等 purge。
         #   `wontfix.why`／`at` 随整单进流水，`_done_at` 仍能判「同题已处置」。
         hard_delete(d, t['id'], kw.get('by') or 'human')
         save(d)
-        print('  已从工单池删除（流水 state/deleted_tickets.jsonl）')
+        print(tr('  已从工单池删除（流水 state/deleted_tickets.jsonl）',
+                 '  Removed from the pool (record in state/deleted_tickets.jsonl)'))
         return 0
 
-    raise SystemExit(f'!! 不认识的工单动作：{action}'
-                     f'（new / list / show / block / start / submit / verify / close / wontfix）')
+    raise SystemExit(tr(f'!! 不认识的工单动作：{action}'
+                        '（new / list / show / block / start / submit / verify / '
+                        'close / wontfix）',
+                        f'!! unknown ticket action: {action} (new / list / show / block / '
+                        'start / submit / verify / close / wontfix)'))

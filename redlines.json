@@ -4,11 +4,13 @@
  "groups": {
   "core": {
    "label": "治理器核心",
+   "label_en": "governor core",
    "root": "",
    "deny": [
     {
      "id": "core-scoring",
      "label": "六条线的打分与聚合",
+     "label_en": "scoring and aggregation for the six lines",
      "level": "absolute",
      "paths": [
       "symptoms/thresholds.py",
@@ -20,6 +22,7 @@
     {
      "id": "core-criteria",
      "label": "判据表与红线清单本身",
+     "label_en": "the criteria table and the red-line list themselves",
      "level": "absolute",
      "paths": [
       "criteria.json",
@@ -30,12 +33,23 @@
     {
      "id": "core-base",
      "label": "底座与工单状态机",
+     "label_en": "the foundation and the ticket state machine",
      "level": "absolute",
      "paths": [
       "lib/common.py",
       "lib/tickets.py"
      ],
      "why": "common 是所有模块的地基（路径、读写、状态目录），tickets 是工单状态机。这两个改坏了，其它地方不会报错，只会算错。"
+    },
+    {
+     "id": "core-i18n",
+     "label": "输出语言的唯一入口",
+     "label_en": "the single door every message goes through",
+     "level": "absolute",
+     "paths": [
+      "lib/i18n.py"
+     ],
+     "why": "所有面向人的输出都从 tr() 过一遍。改这里等于同时改几十条消息的语言与回退行为，而改错了不会报错——只会让某几句话在英文模式里悄悄变回中文，谁也不会逐条去看。"
     }
    ],
    "pair": []
@@ -44,6 +58,7 @@
  "sensitive": {
   "_comment": "禁止外发的资产清单。安全官（事后）与 gate --action send（事中）共用这一份，不另写一套——两套清单迟早一个认目录一个只认文件，同一件事两处结论不一致。这里不进哈希基线：台账每天都在变，纳入基线会天天误报。",
   "label": "禁止外发 · 敏感资产",
+  "label_en": "do not send · sensitive assets",
   "paths": [],
   "name_globs": [
    ".env",

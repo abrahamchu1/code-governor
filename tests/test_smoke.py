@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 import unittest
@@ -304,21 +305,72 @@ class I18nTest(unittest.TestCase):
         I.set_lang('en')
         self.assertNotIn('\u5065', TH.grade_of(90), '档位在英文模式下不能是中文')
 
-    def test_check_has_no_chinese_in_english_mode(self):
-        """端到端：真跑一次 --lang en，输出里不许有中文。
+    def test_labels_switch_language(self):
+        """显示名表：同一个键两种说法，且不许出现空值。
 
-        只测 check，因为它是最常被跑的一条；ticket／gate 还没翻，
-        审计脚本把它们列在清单外，这里也不假装它们干净。
+        表值写成 `('中文', 'English')`，加键时两格都得填——漏一格不报错，
+        只在那张单上显示成空字符串，比显示裸键更难查。
         """
-        import re
+        from lib import labels as L
+        from lib import i18n as I
+        I.set_lang('zh')
+        self.assertEqual(L.state_label('fixing'), '待修')
+        self.assertEqual(L.block_label('review'), '等复核')
+        I.set_lang('en')
+        self.assertEqual(L.state_label('fixing'), 'open')
+        self.assertEqual(L.block_label('review'), 'awaiting review')
+        for table in (L.STATE_ZH, L.BLOCK_ZH, L.KIND_ZH, L.ORIGIN_ZH, L.OFFICER_ZH):
+            for k, pair in table.items():
+                self.assertIsInstance(pair, tuple, k)
+                self.assertEqual(len(pair), 2, k)
+                self.assertTrue(all(pair), '%s 有一格是空的' % k)
+        # 表里没有的键原样返回，不能变成 None 或抛错
+        self.assertEqual(L.state_label('nonsense'), 'nonsense')
+
+    def _run(self, args, env=None):
         import subprocess
-        r = subprocess.run([sys.executable, str(ROOT / 'gov.py'), 'check',
-                            str(ROOT), '--lang', 'en', '--no-suggest'],
-                           capture_output=True, text=True, encoding='utf-8',
-                           errors='replace', timeout=180)
+        e = dict(os.environ)
+        e.update(env or {})
+        return subprocess.run([sys.executable, str(ROOT / 'gov.py')] + args,
+                              capture_output=True, text=True, encoding='utf-8',
+                              errors='replace', timeout=180, env=e)
+
+    def test_check_has_no_chinese_in_english_mode(self):
+        """端到端：真跑一次 --lang en，输出里不许有中文。"""
+        import re
+        r = self._run(['check', str(ROOT), '--lang', 'en', '--no-suggest'])
         out = (r.stdout or '') + (r.stderr or '')
         zh = re.findall(r'[\u4e00-\u9fff]+', out)
         self.assertEqual(zh[:5], [], '英文模式下 check 输出里还有中文：%s' % zh[:5])
+
+    def test_ticket_and_gate_have_no_chinese_in_english_mode(self):
+        """工单与事中门：英文模式下同样不许有中文。
+
+        跑在一份临时状态上（GOV_STATE）。不这么做的话，测的就是这台机器上
+        真实工单的标题——那是人写的中文，不是没翻的界面。
+        """
+        import re
+        import tempfile
+        state = tempfile.mkdtemp(prefix='gov-test-i18n-')
+        try:
+            env = {'GOV_STATE': state}
+            for args in (['ticket', 'new', '-t', 'demo', '--lang', 'en'],
+                         ['ticket', 'list', '--lang', 'en'],
+                         ['ticket', 'show', 'T-0001', '--lang', 'en'],
+                         ['ticket', 'close', 'T-0001', '--rule', 'criteria',
+                          '--lang', 'en'],
+                         ['gate', '--action', 'edit', '-p', 'gov.py',
+                          '--lang', 'en'],
+                         ['gate', '--action', 'send', '-p', 'nope.zip',
+                          '--lang', 'en']):
+                r = self._run(args, env)
+                out = (r.stdout or '') + (r.stderr or '')
+                zh = re.findall(r'[\u4e00-\u9fff]+', out)
+                self.assertEqual(zh[:5], [],
+                                 '%s 的英文输出里还有中文：%s' % (args[0], zh[:5]))
+        finally:
+            import shutil
+            shutil.rmtree(state, ignore_errors=True)
 
 
 if __name__ == '__main__':

@@ -35,6 +35,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lib import common as C  # noqa: E402
 from lib import tickets as T  # noqa: E402
+from lib.i18n import is_en, tr  # noqa: E402
 
 # 路径一律走函数，不存成模块常量。常量在 import 那一刻就把真实路径钉死了，
 # 测试里改 C.STATE_DIR 改不动它——2026-12-02 的实证是三次实测全部写进真实
@@ -51,15 +52,28 @@ def inbox_path():
     return C.STATE_DIR / 'dialog_inbox.jsonl'
 
 VERDICTS = ('pass', 'weak', 'stale', 'dup', 'handled')
-VERDICT_ZH = {'pass': '通过', 'weak': '存疑', 'stale': '已失效', 'dup': '已有同题单',
-              'handled': '同题已处置'}
+VERDICT_ZH = {  # i18n: ok —— 双列同表，取哪格由 verdict_label 决定
+    'pass': ('通过', 'passed'), 'weak': ('存疑', 'in doubt'),
+    'stale': ('已失效', 'stale'), 'dup': ('已有同题单', 'already ticketed'),
+    'handled': ('同题已处置', 'already handled')}
 VERDICT_COLOR = {'pass': '#3B6D11', 'weak': '#8A6D1F', 'stale': '#A32D2D',
                  'dup': '#5F5E5A', 'handled': '#5F5E5A'}
-ORIGIN_ZH = {'patrol': '巡检', 'dialog': '对话', 'manual': '手记'}
+ORIGIN_ZH = {'patrol': ('巡检', 'patrol'), 'dialog': ('对话', 'dialog'),
+             'manual': ('手记', 'note')}   # i18n: ok —— 双列同表
 
-_OFFICER_FALLBACK = {'redline': '红线官', 'guard': '守门官', 'security': '信息安全官',
-                     'tester': '测试官', 'review': '复盘官', 'cleaner': '保洁官',
-                     'align': '对齐官', 'product': '产品官'}
+_OFFICER_FALLBACK = {  # i18n: ok —— 双列同表
+    'redline': ('红线官', 'red-line officer'),
+    'guard': ('守门官', 'gate officer'),
+    'security': ('信息安全官', 'security officer'),
+    'tester': ('测试官', 'test officer'),
+    'review': ('复盘官', 'review officer'),
+    'cleaner': ('保洁官', 'cleaner'),
+    'align': ('对齐官', 'alignment officer'),
+    'product': ('产品官', 'product officer')}
+
+
+def verdict_label(v):
+    return T.label_of(VERDICT_ZH.get(v, v))
 _PATH_RE = re.compile(r'^(?:[A-Za-z]:[\\/]|/|\.\.?/)')
 
 
@@ -83,7 +97,7 @@ def _strip_line(p):
 
 def _officer_name(officer, latest=None):
     d = (latest or {}).get(officer) or {}
-    return d.get('name') or _OFFICER_FALLBACK.get(officer, officer)
+    return d.get('name') or T.label_of(_OFFICER_FALLBACK.get(officer, officer))
 
 
 # ---------------------------------------------------------------- 已决记忆
@@ -287,7 +301,8 @@ def collect_patrol():
                 'origin': {
                     'kind': 'patrol', 'officer': k, 'officer_name': name,
                     'code': code, 'ref': f'{k}:{code}' if code else f'{k}:{_norm(title)[:12]}',
-                    'label': f'巡检 · {name}' + (f' · {code}' if code else ''),
+                    'label': f'巡检 · {name}' + (f' · {code}' if code else ''),  # i18n: ok
+                    'label_en': f'patrol · {name}' + (f' · {code}' if code else ''),
                     'at': stamp, 'evidence': (f.get('detail') or '')[:400],
                 },
                 'fingerprint': f'patrol|{k}|{code or _norm(title)}',
@@ -313,7 +328,8 @@ def _cand_of(r, idx=0):
             'kind': src,
             'ref': f'{src}:{at[:10] or "?"}#{r.get("seq") or idx}',
             'label': (r.get('source_label') or '') or
-                     (f'{T.ORIGIN_ZH.get(src, "对话")} · {at[:10] or "未记日期"}'),
+                     (f'{T.origin_kind_label(src if src in T.ORIGIN_ZH else "dialog")} · '
+                      f'{at[:10] or tr("未记日期", "undated")}'),
             'at': at, 'by': r.get('by') or 'ai',
             'session': r.get('session') or '',
             'quote': (r.get('quote') or '')[:300],
@@ -357,12 +373,15 @@ def check_still_reported(c):
     o = (c.get('origin') or {})
     officer = o.get('officer') or ''
     if not officer:
-        return None, '这条不是巡检来的，没有「还在不在」可判'
+        return None, tr('这条不是巡检来的，没有「还在不在」可判',
+                        'this did not come from a patrol, so there is no "still there" '
+                        'to judge')
     d = _latest(officer)
     if not d:
-        return None, '没有最新一轮结果'
+        return None, tr('没有最新一轮结果', 'no results from the latest round')
     if d.get('dry_run'):
-        return None, '最新一轮是预演（dry-run），不作数'
+        return None, tr('最新一轮是预演（dry-run），不作数',
+                        'the latest round was a dry run, so it does not count')
     code = o.get('code') or ''
     for f in d.get('findings') or []:
         level = str(f.get('level') or '').upper()
@@ -373,25 +392,29 @@ def check_still_reported(c):
             # C-0027 仍显示「最新一轮仍在报（OK）」）。
             if level in ('OK', 'SKIP'):
                 continue
-            return True, f'最新一轮仍在报（{level}）'
+            return True, tr(f'最新一轮仍在报（{level}）',
+                            f'still reported in the latest round ({level})')
         if not code and _norm(f.get('title')) == _norm(c.get('title')):
-            return True, f'最新一轮仍在报（{f.get("level")}）'
-    return False, '最新一轮已不再报这条'
+            return True, tr(f'最新一轮仍在报（{f.get("level")}）',
+                            f'still reported in the latest round ({f.get("level")})')
+    return False, tr('最新一轮已不再报这条', 'the latest round no longer reports it')
 
 
 def check_refs(c):
     """引用路径还在不在。文件和目录都算，`:行号` 去掉再判。"""
     refs = [r for r in (c.get('refs') or []) if _looks_path(r)]
     if not refs:
-        return None, '没有可核对的路径'
+        return None, tr('没有可核对的路径', 'no paths to check')
     missing = []
     for r in refs:
         p = Path(_strip_line(r))
         if not p.exists():
             missing.append(r)
     if missing:
-        return False, f'{len(missing)} 个引用路径不存在：{missing[0]}'
-    return True, f'{len(refs)} 个引用路径都在'
+        return False, tr(f'{len(missing)} 个引用路径不存在：{missing[0]}',
+                         f'{len(missing)} referenced path(s) do not exist: {missing[0]}')
+    return True, tr(f'{len(refs)} 个引用路径都在',
+                    f'all {len(refs)} referenced paths exist')
 
 
 def _first_ref(c):
@@ -431,10 +454,14 @@ def check_dup(c):
             continue
         hit = _match_kind(c, t)
         if hit == 'title':
-            return t['id'], f'已有未结单 {t["id"]}：{t.get("title")}'
+            return t['id'], tr(f'已有未结单 {t["id"]}：{t.get("title")}',
+                               f'open ticket {t["id"]} already covers this: '
+                               f'{t.get("title")}')
         if hit:
-            return t['id'], f'已有未结单 {t["id"]}（同一件事）：{t.get("title")}'
-    return None, '没有同题未结单'
+            return t['id'], tr(f'已有未结单 {t["id"]}（同一件事）：{t.get("title")}',
+                               f'open ticket {t["id"]} already covers the same thing: '
+                               f'{t.get("title")}')
+    return None, tr('没有同题未结单', 'no open ticket on the same subject')
 
 
 def ever_ticketed(c):
@@ -498,7 +525,8 @@ def check_handled(c):
     """
     at = _ts((c.get('origin') or {}).get('at'))
     if not at:
-        return 'unknown', '', '没有发现时间，判不了是否已处置'
+        return 'unknown', '', tr('没有发现时间，判不了是否已处置',
+                                 'no discovery time, so it cannot be judged as handled')
     hit = None
     # done_tickets 连 purge 出去的流水一起读：只认 load() 的话，例行 purge 之后
     # 这条判据就瞎了（见 tickets.done_tickets 的说明）。
@@ -509,12 +537,14 @@ def check_handled(c):
         if done and done >= at:
             hit = (t, done)          # 后出现的覆盖先出现的：只报最后一次处置
     if not hit:
-        return 'open', '', '没有同题已结单'
+        return 'open', '', tr('没有同题已结单', 'no closed ticket on the same subject')
     t, done = hit
-    return 'handled', t['id'], (f'同题已处置：{t["id"]}'
-                                f'（{T.STATE_ZH.get(t.get("state"), t.get("state"))}'
-                                f' @ {done.replace("T", " ")}），晚于本次发现 '
-                                f'{at.replace("T", " ")}')
+    return 'handled', t['id'], (
+        tr(f'同题已处置：{t["id"]}', f'already handled by {t["id"]}')
+        + tr(f'（{T.state_label(t.get("state"))} @ {done.replace("T", " ")}），'
+             f'晚于本次发现 {at.replace("T", " ")}',
+             f' ({T.state_label(t.get("state"))} @ {done.replace("T", " ")}), '
+             f'later than this discovery at {at.replace("T", " ")}'))
 
 
 def verify(c):
@@ -535,13 +565,16 @@ def verify(c):
         # 手记的巡检历史（没有 officer/code）拿最新一轮去比会判成「已不再报」——
         # 那些问题本来就已经从最新一轮消失了，正是要立单的理由，不能被当成过期。
         ok, note = check_still_reported(c)
-        checks.append({'name': '结论仍在最新一轮', 'ok': ok, 'note': note})
+        checks.append({'name': tr('结论仍在最新一轮', 'finding is still in the latest '
+                                                    'round'), 'ok': ok, 'note': note})
     ok, note = check_refs(c)
-    checks.append({'name': '引用路径存在', 'ok': ok, 'note': note})
+    checks.append({'name': tr('引用路径存在', 'referenced paths exist'),
+                   'ok': ok, 'note': note})
     dup_id, dup_note = check_dup(c)
-    checks.append({'name': '没有同题未结单', 'ok': not dup_id, 'note': dup_note})
+    checks.append({'name': tr('没有同题未结单', 'no open ticket on the same subject'),
+                   'ok': not dup_id, 'note': dup_note})
     h_state, h_id, h_note = check_handled(c)
-    checks.append({'name': '同题未处置',
+    checks.append({'name': tr('同题未处置', 'not handled on the same subject'),
                    'ok': {'handled': False, 'open': True}.get(h_state),
                    'note': h_note})
 
@@ -607,17 +640,23 @@ def take(cand, olds=None):
 
     old = _find(olds, cand)
     if old.get('state') == 'rejected':
-        return 'skip', _skip(cand, 'rejected', '人驳回过：'
+        return 'skip', _skip(cand, 'rejected', tr('人驳回过：', 'a person rejected it: ')
                              + ((old.get('decided') or {}).get('why') or ''))
 
     tid = (old.get('decided') or {}).get('ticket') or '' if old.get('state') == 'admitted' else ''
     if not tid:
         tid, st = ever_ticketed(cand)
         if tid:
-            return 'skip', _skip(cand, 'ticketed', f'同指纹建过单 {tid}'
-                                 f'（{T.STATE_ZH.get(st, st)}），不自动重开', tid)
+            return 'skip', _skip(cand, 'ticketed',
+                                 tr(f'同指纹建过单 {tid}（{T.state_label(st)}），不自动重开',
+                                    f'the same fingerprint was ticketed as {tid} '
+                                    f'({T.state_label(st)}), not reopened automatically'),
+                                 tid)
     else:
-        return 'skip', _skip(cand, 'ticketed', f'同指纹建过单 {tid}，不自动重开', tid)
+        return 'skip', _skip(cand, 'ticketed',
+                             tr(f'同指纹建过单 {tid}，不自动重开',
+                                f'the same fingerprint was ticketed as {tid}, '
+                                'not reopened automatically'), tid)
 
     o = cand.get('origin') or {}
     t = T.new(cand['title'], source=o.get('ref') or o.get('kind') or 'manual',
@@ -641,7 +680,10 @@ def take(cand, olds=None):
               })
     cand['state'] = 'admitted'
     cand['decided'] = {'by': 'intake', 'at': _now(),
-                       'why': '验真通过，自动建单（候选池已取消）', 'ticket': t['id']}
+                       'why': tr('验真通过，自动建单（候选池已取消）',
+                                 'verified, so the ticket was filed automatically '
+                                 '(the candidate pool is gone)'),
+                       'ticket': t['id']}
     remember(cand)
     return 'added', t
 
@@ -674,19 +716,28 @@ def collect_findings(only=('patrol', 'dialog')):
 
 def admit(cid, by, why=''):
     """已取消。候选池 2026-12-02 删除：发现即建单，不再有「点头入册」这一步。"""
-    raise SystemExit(
+    raise SystemExit(tr(
         '!! 候选池已取消（2026-12-02）：发现即建单，不再需要点头入册。\n'
         '   看工单：gov.py ticket list\n'
         '   手工补一条：gov.py ticket new -t "一句话"\n'
-        '   已关的同题不会自动重开，确实复发就手工 new 一张')
+        '   已关的同题不会自动重开，确实复发就手工 new 一张',
+        '!! The candidate pool is gone (2026-12-02): a finding becomes a ticket at once, '
+        'there is no sign-off step any more.\n'
+        '   See the tickets: gov.py ticket list\n'
+        '   Add one by hand: gov.py ticket new -t "one sentence"\n'
+        '   A closed ticket on the same subject is not reopened; if it really came back, '
+        'file a new one by hand'))
 
 
 def reject(cid, by, why):
     """已取消。要表达「不做」，落在工单上是 wontfix；误建的单直接删。"""
-    raise SystemExit(
+    raise SystemExit(tr(
         '!! 候选池已取消（2026-12-02），没有候选可驳回。\n'
         '   不修某张单：gov.py ticket wontfix T-0001 -m "为什么不做"\n'
-        '   误建的单：gov.py ticket delete T-0001')
+        '   误建的单：gov.py ticket delete T-0001',
+        '!! The candidate pool is gone (2026-12-02); there is nothing to reject.\n'
+        '   To not fix a ticket: gov.py ticket wontfix T-0001 -m "why not"\n'
+        '   To remove one filed by mistake: gov.py ticket delete T-0001'))
 
 
 def purge(by='human', dry=False):
@@ -700,22 +751,28 @@ def purge(by='human', dry=False):
     done = [t for t in tk['tickets'] if t.get('state') in T.DONE_STATES]
     keep = [t for t in tk['tickets'] if t.get('state') not in T.DONE_STATES]
     if not done:
-        print('没可清的：工单池没有已关单。')
+        print(tr('没可清的：工单池没有已关单。',
+                 'Nothing to purge: the pool has no closed tickets.'))
         return 0
 
-    print(f'工单池：{len(tk["tickets"])} 行 → 保留 {len(keep)}（删已关 {len(done)}）')
+    print(tr(f'工单池：{len(tk["tickets"])} 行 → 保留 {len(keep)}（删已关 {len(done)}）',
+             f'Pool: {len(tk["tickets"])} rows → keeping {len(keep)} '
+             f'(removing {len(done)} closed)'))
     for t in done:
         print(f'  - {t["id"]} ［{T.STATE_ZH.get(t.get("state"), t.get("state"))}］'
               f'{str(t.get("title"))[:46]}')
     if dry:
-        print('\n--dry：什么都没写。去掉 --dry 才落盘。')
+        print(tr('\n--dry：什么都没写。去掉 --dry 才落盘。',
+                 '\n--dry: nothing was written. Drop --dry to apply.'))
         return 0
 
     for t in done:
         T.hard_delete(tk, t['id'], by)
     T.save(tk)
-    print(f'\n已清：工单流水追加 {len(done)} 条'
-          f'（{(C.STATE_DIR / "deleted_tickets.jsonl").as_posix()}）')
+    print(tr(f'\n已清：工单流水追加 {len(done)} 条'
+             f'（{(C.STATE_DIR / "deleted_tickets.jsonl").as_posix()}）',
+             f'\nPurged: {len(done)} record(s) appended to the ticket ledger '
+             f'({(C.STATE_DIR / "deleted_tickets.jsonl").as_posix()})'))
     return 0
 
 
@@ -727,11 +784,14 @@ def note(title, detail='', refs=None, kind='', severity='mid', quote='',
     复盘算出来的，三者在工单上要能分开，否则事后谁也说不清这条从哪来。
     """
     if not (title or '').strip():
-        raise SystemExit('!! 缺标题：-t "一句话说清"')
+        raise SystemExit(tr('!! 缺标题：-t "一句话说清"',
+                            '!! no title: -t "one sentence"'))
     src = source if source in ('dialog', 'patrol', 'review') else 'dialog'
     refs = [str(x) for x in (refs or []) if x]
     if not refs:
-        print('！ 这条没有引用路径，验真只能标「存疑」。有文件/行号就加 -p。')
+        print(tr('！ 这条没有引用路径，验真只能标「存疑」。有文件/行号就加 -p。',
+                 '! No referenced path, so verification can only say "in doubt". '
+                 'Add -p if you have a file or line number.'))
     entry = {'at': _now(), 'by': by, 'kind': kind if kind in T.KINDS else '',
              'title': title.strip(), 'detail': (detail or '').strip(),
              'refs': refs, 'severity': severity, 'quote': (quote or '').strip(),
@@ -740,27 +800,35 @@ def note(title, detail='', refs=None, kind='', severity='mid', quote='',
     inbox_path().parent.mkdir(parents=True, exist_ok=True)
     with inbox_path().open('a', encoding='utf-8', newline='\n') as f:
         f.write(json.dumps(entry, ensure_ascii=False) + '\n')
-    print(f'已记流水：{title}（{inbox_path().as_posix()}）')
+    print(tr(f'已记流水：{title}（{inbox_path().as_posix()}）',
+             f'Recorded in the inbox: {title} ({inbox_path().as_posix()})'))
     got, val = take(_cand_of(entry))
     if got == 'added':
-        print(f'已建单 {val["id"]}［{T.KIND_ZH.get(val.get("kind"), "")}］：{val["title"]}')
-        print(f'  回归：gov.py ticket verify {val["id"]} --cmd "..." --run')
+        print(tr(f'已建单 {val["id"]}［{T.kind_label(val.get("kind"))}］：{val["title"]}',
+                 f'Filed {val["id"]} [{T.kind_label(val.get("kind"))}]: {val["title"]}'))
+        print(tr(f'  回归：gov.py ticket verify {val["id"]} --cmd "..." --run',
+                 f'  regression: gov.py ticket verify {val["id"]} --cmd "..." --run'))
     else:
-        print(f'没有建单：{val}')
-        print('  确要立：gov.py ticket new -t "..."（手工立单不受这条限制）')
+        print(tr(f'没有建单：{val}', f'No ticket filed: {val}'))
+        print(tr('  确要立：gov.py ticket new -t "..."（手工立单不受这条限制）',
+                 '  If it really should exist: gov.py ticket new -t "..." '
+                 '(filing by hand is not subject to this rule)'))
     return entry
 
 
 # ---------------------------------------------------------------- 命令行
 
 def _print_collect(r):
-    tag_zh = {'ticketed': '建过单', 'rejected': '人驳回过'}
-    line = f'巡检收单：新建 {r["added"]} 张'
+    tag_zh = {'ticketed': tr('建过单', 'already ticketed'),
+              'rejected': tr('人驳回过', 'rejected by a person')}
+    line = tr(f'巡检收单：新建 {r["added"]} 张',
+              f'Patrol intake: {r["added"]} filed')
     if r['skipped']:
         detail = '、'.join(
             f'{VERDICT_ZH.get(k) or tag_zh.get(k, k)} {v}'
             for k, v in sorted(r['why'].items()))
-        line += f' · 跳过 {r["skipped"]}（{detail}）'
+        line += tr(f' · 跳过 {r["skipped"]}（{detail}）',
+                   f' · skipped {r["skipped"]} ({detail})')
     print(line)
     d = T.load()
     for tid in r['tickets'][:10]:
@@ -768,7 +836,8 @@ def _print_collect(r):
         print(f'  + {tid}［{T.KIND_ZH.get(t.get("kind"), "")}］'
               f'{str(t.get("title") or "")[:52]}')
     if len(r['tickets']) > 10:
-        print(f'  …另 {len(r["tickets"]) - 10} 张，看 gov.py ticket list')
+        print(tr(f'  …另 {len(r["tickets"]) - 10} 张，看 gov.py ticket list',
+                 f'  …and {len(r["tickets"]) - 10} more, see gov.py ticket list'))
 
 
 def cli(args):
@@ -786,12 +855,18 @@ def cli(args):
         _print_collect(collect_findings(tuple(only)))
         return 0
     if action in ('candidates', 'cand', 'admit', 'reject'):
-        raise SystemExit(
+        raise SystemExit(tr(
             '!! 候选池已取消（2026-12-02）：巡检与对话的发现直接进工单池。\n'
             '   看工单：gov.py ticket list\n'
             '   收一轮巡检：gov.py ticket intake\n'
-            '   手工记一条：gov.py ticket note -t "..." -p 路径')
-    raise SystemExit(f'!! 不认识的动作 {action}')
+            '   手工记一条：gov.py ticket note -t "..." -p 路径',
+            '!! The candidate pool is gone (2026-12-02): findings from patrols and '
+            'dialog go straight into the ticket pool.\n'
+            '   See the tickets: gov.py ticket list\n'
+            '   Take a patrol round: gov.py ticket intake\n'
+            '   Note one by hand: gov.py ticket note -t "..." -p path'))
+    raise SystemExit(tr(f'!! 不认识的动作 {action}',
+                        f'!! unknown action {action}'))
 
 
 def _cli_note(args):

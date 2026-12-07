@@ -35,8 +35,11 @@ before you start, and compare once after.
 
 Add `--lang en` anywhere on the line to get English output. It is not a
 per-command flag — it applies to the whole run, including `--help` and the HTML
-report. `ticket`, `gate` and the `--to-ticket` detail body are still Chinese
-under `--lang en`; say so if a user asks, don't claim otherwise.
+report. Everything a user reads is covered — `check`, `tune`, `status`, `init`,
+`claim`, `case`, `backlog`, `ticket`, `gate` and the tickets `--to-ticket` files.
+The one exception is `officers/align/source_audit.py`, a separate entry point;
+say so if a user asks, don't claim otherwise. Ticket titles and notes keep the
+language they were written in — they are the user's data, not our strings.
 
 
 ```bash

@@ -14,8 +14,11 @@
                 也不是 tr() 的第一个参数。它抓的是动态跑不到的分支，
                 比如某个只在异常路径上才拼出来的句子。只报告，不判分。
 
-已知未覆盖：ticket / gate / claim / case / init / backlog 这几个子命令
-的输出仍是中文，第二批做。它们不在下面的动态清单里，所以不会假装干净。
+已知未覆盖：`officers/align/source_audit.py`（对齐官的独立工具，不是 gov.py
+的子命令）。它不在下面的动态清单里，所以不会假装干净。
+
+状态目录会挪到临时目录（GOV_STATE）再跑：工单标题、备注是人自己写的中文，
+混进「英文输出里还有没有中文」的判定，量到的就不是工具的翻译，是别人数据的语言。
 
 用法：
     python tools/i18n_audit.py              # 闸门 + 静态分布
@@ -28,13 +31,19 @@
 import argparse
 import ast
 import collections
+import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 
 ZH = re.compile(r'[\u4e00-\u9fff]')
-SKIP_DIRS = {'.git', '__pycache__', 'tmp', 'state', 'reports', 'cases', '.governor', 'tools'}
+# tests 与 tools 不进静态扫描：测试里的中文是断言与用例名，不是输出；
+# tools 是开发工具，用户看不到。
+SKIP_DIRS = {'.git', '__pycache__', 'tmp', 'state', 'reports', 'cases',
+             '.governor', 'tools', 'tests'}
 
 # 整行白名单：写在行尾，表示「这串不面向用户」。
 # 用得越少越好——每加一处，就等于承认一处没翻。
@@ -76,13 +85,26 @@ def _exempt(node, parents, lines):
     return any(OK in lines[i - 1] for i in range(a, min(b, len(lines)) + 1))
 
 
-def _tr_wrapped(node, parents):
-    p = parents.get(id(node))
-    if not isinstance(p, ast.Call):
-        return False
-    f = p.func
-    name = getattr(f, 'attr', None) or getattr(f, 'id', None)
-    return name == 'tr' and p.args and p.args[0] is node
+def _tr_arg_ids(tree):
+    """tr() 实参子树里所有字面量的 id。
+
+    不按「字面量的父节点是不是 tr」判，因为中文模板常常不是 tr 的直接参数：
+    `tr('理由：%s' % why, ...)` 里它是 BinOp 的操作数，f-string 里它是 JoinedStr
+    的片段，长句还会用 `+` 拼。逐个模式去穿是打不完的补丁。
+    反过来做：先认出 tr() 调用，把它实参子树里的字面量全部收进来——这些一定
+    是拿去翻译的，不管中间隔了几层括号。
+    """
+    ids = set()
+    for n in ast.walk(tree):
+        if not isinstance(n, ast.Call):
+            continue
+        name = getattr(n.func, 'attr', None) or getattr(n.func, 'id', None)
+        if name != 'tr':
+            continue
+        for a in n.args:
+            for c in ast.walk(a):
+                ids.add(id(c))
+    return ids
 
 
 def static_scan(root):
@@ -101,12 +123,13 @@ def static_scan(root):
         for n in ast.walk(tree):
             for c in ast.iter_child_nodes(n):
                 parents[id(c)] = n
+        tr_ids = _tr_arg_ids(tree)
         for n in ast.walk(tree):
             if not isinstance(n, ast.Constant) or not isinstance(n.value, str):
                 continue
             if not ZH.search(n.value):
                 continue
-            if _is_docstring(n, parents) or _tr_wrapped(n, parents):
+            if _is_docstring(n, parents) or id(n) in tr_ids:
                 continue
             if _exempt(n, parents, lines):
                 continue
@@ -125,6 +148,27 @@ CASES = [
     ('tune status', ['tune', 'status', '--lang', 'en']),
     ('tune brief', ['tune', 'brief', '--lang', 'en']),
     ('status', ['status', '--lang', 'en']),
+    ('ticket --help', ['ticket', '--help', '--lang', 'en']),
+    # 下面几条按顺序跑：new 建一张，后面的 show / close 才有对象。
+    ('ticket new', ['ticket', 'new', '-t', 'demo', '--lang', 'en']),
+    ('ticket list', ['ticket', 'list', '--lang', 'en']),
+    ('ticket show', ['ticket', 'show', 'T-0001', '--lang', 'en']),
+    ('ticket block', ['ticket', 'block', 'T-0001', '--as', 'ready',
+                      '-m', 'x', '--lang', 'en']),
+    ('ticket start', ['ticket', 'start', 'T-0001', '--lang', 'en']),
+    ('ticket close', ['ticket', 'close', 'T-0001', '--rule', 'criteria',
+                      '--lang', 'en']),
+    ('ticket new 2', ['ticket', 'new', '-t', 'x', '--lang', 'en']),
+    ('ticket wontfix', ['ticket', 'wontfix', 'T-0002', '-m', 'y', '--lang', 'en']),
+    ('ticket verify', ['ticket', 'verify', 'T-0001', '--lang', 'en']),
+    ('ticket submit', ['ticket', 'submit', 'T-0001', '--lang', 'en']),
+    ('ticket audit', ['ticket', 'audit', '--lang', 'en']),
+    ('ticket pick', ['ticket', 'pick', '--lang', 'en']),
+    ('gate --help', ['gate', '--help', '--lang', 'en']),
+    ('gate edit', ['gate', '--action', 'edit', '-p', 'gov.py', '--lang', 'en']),
+    ('gate pack', ['gate', '--action', 'pack', '--lang', 'en']),
+    ('gate send', ['gate', '--action', 'send', '-p', 'nope.zip', '--lang', 'en']),
+    ('backlog', ['backlog', '--lang', 'en']),
 ]
 
 
@@ -132,12 +176,25 @@ def dynamic_scan(root, cases=None):
     py = sys.executable
     gov = root / 'gov.py'
     hits = []
+    # 一份临时状态：工单与体检历史都写到这里，跑完就删。
+    # 不这么做的话，审计会往真实 state/ 里塞测试工单，还会读到人写的标题。
+    state = tempfile.mkdtemp(prefix='gov-i18n-')
+    env = dict(os.environ)
+    env['GOV_STATE'] = state
+    try:
+        return _scan(root, py, gov, state, env, cases)
+    finally:
+        shutil.rmtree(state, ignore_errors=True)
+
+
+def _scan(root, py, gov, state, env, cases):
+    hits = []
     for label, tail in (cases or CASES):
         cmd = [py, str(gov)] + tail
         try:
             r = subprocess.run(cmd, cwd=str(root), capture_output=True,
                                text=True, encoding='utf-8', errors='replace',
-                               timeout=300)
+                               timeout=300, env=env)
         except (subprocess.SubprocessError, OSError) as e:
             hits.append((label, 0, '跑不起来：%s' % e))
             continue

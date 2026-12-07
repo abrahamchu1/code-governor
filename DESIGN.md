@@ -231,10 +231,17 @@ what an English user sees, not how many lines were changed — the second number
 self-congratulation, the first is a fact. The static AST pass exists too, but only
 to locate misses in branches the dynamic run never reaches.
 
-**The covered commands are listed explicitly.** `ticket`, `gate` and the detail
-body of `--to-ticket` still print Chinese under `--lang en`. They are not in the
-audit's command list, so the audit does not pretend they are clean. A checker that
-reports "all good" while half the surface is untranslated is worse than no checker.
+**The covered commands are listed explicitly.** The audit's command list is the
+definition of "translated" — 27 commands today, `officers/align/source_audit.py`
+deliberately outside it. A checker that reports "all good" while half the surface
+is untranslated is worse than no checker, so the list is written down rather than
+implied.
+
+**The audit does not judge your data.** Ticket titles, notes and red-line labels
+are written by the person filing them; they keep whatever language they were
+written in. That is why the dynamic pass runs against a throwaway state directory
+(`GOV_STATE`) instead of the real one — otherwise it would be measuring the
+language of someone's data and calling it a translation bug.
 
 Data tables (line names, grades, trend labels) hold both languages in one row
 rather than two parallel dicts. Two dicts get out of sync the first time someone
@@ -257,6 +264,7 @@ One line per code file. Read this table before changing code; it saves re-derivi
 | `lib/intake.py` | Intake: turns inspection and conversation findings into tickets — dedupe, similarity, fingerprinting |
 | `lib/check_report.py` | Standalone HTML report. Single file, no external requests, opens offline |
 | `lib/i18n.py` | Output language. `tr(zh, en)` dual-argument plus `--lang` / `GOV_LANG`. No key table, on purpose (section 7) |
+| `lib/labels.py` | Display names for states, stuck-on codes, kinds, origins and officers — two languages per row, so adding a key cannot leave a half-filled table |
 | `lib/tune_plan.py` | Tuning session. `brief` assembles the work order (goals / state / gaps / trend / rejection memory / boundaries / delivery format); `apply` validates the model's decisions and files tickets |
 
 ### The six lines

@@ -90,10 +90,16 @@ export GOV_LANG=en          # 或者设一次环境变量，CI 就是这么固�
 
 `--lang` 写在命令哪一段都认，子命令前面后面都行——没人会写 `gov.py --lang en check`。
 
-还没翻、也不假装翻了的：`ticket`、`gate`、`--to-ticket` 建出的单正文。这几个在
-`--lang en` 下仍是中文。`tools/i18n_audit.py` 在 CI 里跑，已经翻过的那几条命令一旦
-漏出中文就构建失败——半句中文混在英文报告里比全中文更难读，所以「翻了哪些」是
-一张写明的清单，不是一句乐观的话。
+`--lang en` 覆盖：`check`（终端、`--changed`、`--html`）、`tune`、`status`、
+`init`、`claim`、`case`、`backlog`、`ticket`（list／show／new／block／start／run／
+submit／verify／close／notaken／wontfix／delete／audit／pick／review）、`gate`
+（edit／pack／send）、`--to-ticket` 建出的单正文，以及所有 `--help`。
+
+`tools/i18n_audit.py` 在 CI 里真跑 27 条命令，漏出中文就构建失败——它量的是
+「英文读者看到什么」，不是「改了多少行」。有两样它故意不判：一是
+`officers/align/source_audit.py`（独立入口，不是 `gov.py` 的子命令）；二是你自己的
+数据——工单标题、备注、红线标签是你写的，写的时候什么语言就保持什么语言。审计
+因此跑在临时状态目录上，不碰你真实的 `state/`。
 
 ## 十秒看见它抓什么
 
