@@ -25,6 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from lib import common as C          # noqa: E402
+from lib.i18n import tr              # noqa: E402
 from symptoms import common as S     # noqa: E402
 from symptoms import thresholds as T  # noqa: E402
 
@@ -143,32 +144,46 @@ def run(root):
 
     ev = []
     for r, n in hub_unprotected[:6]:
-        ev.append(S.ev('被 %d 个文件 import，但不在红线清单里' % n,
+        ev.append(S.ev(tr('被 %d 个文件 import，但不在红线清单里',
+                          'imported by %d files but not on the red line list') % n,
                        path=r, kind='hub_unprotected', weight=n))
     for lab in zero_hit[:4]:
-        ev.append(S.ev('红线「%s」自记账以来命中 0 次' % lab, kind='zero_hit', weight=1))
+        ev.append(S.ev(tr('红线「%s」自记账以来命中 0 次',
+                          'red line "%s" has never blocked anything since it was written') % lab, kind='zero_hit', weight=1))
 
     if group is None and total_py < MIN_FILES:
         # 小项目不判这条线。给它 25 分等于说「你做得很差」，给它 100 分等于说
         # 「你做得很好」——两句话都是假的。事实是这件事对它不成立。
         # 返回 None 让聚合跳过并把剩余权重归一化，界面上显示「—」。
-        summary = ('这个项目只有 %d 个 .py，还谈不上「改一处波及一片」；'
-                   '红线清单到 %d 个模块之后再建才有意义。这条线本次不参与打分。'
-                   % (total_py, MIN_FILES))
+        summary = tr(
+            '这个项目只有 %d 个 .py，还谈不上「改一处波及一片」；'
+            '红线清单到 %d 个模块之后再建才有意义。这条线本次不参与打分。',
+            'this project has only %d .py files — too small for one change to '
+            'spread everywhere. A red line list starts to mean something at %d '
+            'modules. Not scored this time.'
+        ) % (total_py, MIN_FILES)
         score = None
     elif group is None:
-        summary = ('这个仓库没有任何红线清单：%d 个 .py 全都可以被随意改写。'
-                   '被引用最多的文件是 %s（%d 处引用）。'
-                   % (total_py, hubs[0][0] if hubs else '—', hubs[0][1] if hubs else 0))
+        summary = tr(
+            '这个仓库没有任何红线清单：%d 个 .py 全都可以被随意改写。'
+            '被引用最多的文件是 %s（%d 处引用）。',
+            'this repo has no red line list at all: all %d .py files can be '
+            'rewritten at will. The most imported file is %s (%d references).'
+        ) % (total_py, hubs[0][0] if hubs else '—', hubs[0][1] if hubs else 0)
         score = 25
     else:
         n_abs = len([e for e in deny if e.get('level') == 'absolute'])
-        summary = ('红线 %d 条（绝对 %d）／覆盖 %d 个文件／工程 %d 个 .py，'
-                   '覆盖率 %.1f%%；被 import 最多的 %d 个枢纽里 %d 个无保护'
-                   % (len(deny), n_abs, covered, total_py,
-                      coverage * 100, len(hubs), len(hub_unprotected)))
+        summary = tr(
+            '红线 %d 条（绝对 %d）／覆盖 %d 个文件／工程 %d 个 .py，'
+            '覆盖率 %.1f%%；被 import 最多的 %d 个枢纽里 %d 个无保护',
+            '%d red lines (%d absolute), %d files covered out of %d .py '
+            '(%.1f%%); of the %d most-imported hubs, %d are unprotected'
+        ) % (len(deny), n_abs, covered, total_py,
+             coverage * 100, len(hubs), len(hub_unprotected))
         if hits is None:
-            summary += '；命中次数未记账，有效性不可判'
+            summary += tr('；命中次数未记账，有效性不可判',
+                      '; blocks are not recorded, so whether these lines work '
+                      'cannot be judged')
         # 评分：缺口占主因。枢纽无保护每多一个扣分，上限从配置读。
         score = S.line_score(len(hub_unprotected), *T.curve('s6_hub'))
 
@@ -186,7 +201,8 @@ def run(root):
     # 一条不成立的判据不该变成待办。
     gaps = [] if score is None else [
         {'metric': 'hub_unprotected', 'now': len(hub_unprotected),
-         'target': 0, 'label': '无保护枢纽文件'}]
+         'target': 0, 'label': tr('无保护枢纽文件', 'unprotected hub files')}]
 
-    return S.result('s6', '红线', '你的红线救过你吗', score, summary,
+    return S.result('s6', tr('红线', 'Red lines'),
+                    tr('你的红线救过你吗', 'have your red lines ever saved you'), score, summary,
                     metrics=metrics, evidence=ev, gaps=gaps)

@@ -34,6 +34,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from lib import common as C          # noqa: E402
+from lib.i18n import tr              # noqa: E402
 from symptoms import common as S     # noqa: E402
 from symptoms import thresholds as TH  # noqa: E402
 
@@ -61,7 +62,7 @@ RE_TODO = re.compile(
 RE_SWALLOW = re.compile(
     r'except[ \t]*(?:Exception|BaseException)?[ \t]*(?:as[ \t]+\w+)?[ \t]*:'
     r'[ \t]*\n?[ \t]*(?:pass|\.\.\.)[ \t]*(?:#.*)?$', re.M)
-IGNORE_MARK = '有意忽略'
+IGNORE_MARK = '有意忽略'  # i18n: ok —— 匹配的是源码注释，不是输出
 
 
 def _tickets(root):
@@ -74,7 +75,7 @@ def _tickets(root):
     d = S.read_json(p, {}) or {}
     rows = d.get('tickets') or []
     if not rows:
-        return None, '工单池为空'
+        return None, tr('工单池为空', 'ticket pool is empty')
     rp = str(Path(root).resolve()).replace('\\', '/').lower()
     hit = []
     for t in rows:
@@ -86,7 +87,8 @@ def _tickets(root):
                 hit.append(t)
                 break
     if not hit:
-        return None, '工单池里没有指向这个工程的单'
+        return None, tr('工单池里没有指向这个工程的单',
+                        'no ticket in the pool points at this project')
     return hit, ''
 
 
@@ -209,36 +211,51 @@ def run(root):
 
     ev = []
     for t in sorted(todos, key=lambda x: (-x['age'], x['kind']))[:5]:
-        ev.append(S.ev('%s · %s（%d 天）' % (t['kind'], t['text'] or '无说明', t['age']),
+        ev.append(S.ev(tr('%s · %s（%d 天）', '%s · %s (%d days)')
+                       % (t['kind'], t['text'] or tr('无说明', 'no note'), t['age']),
                        path=t['path'], line=t['line'], kind='todo', weight=1.0))
     for t in sorted(swallows, key=lambda x: -x['age'])[:5]:
-        ev.append(S.ev('异常被吞掉：except 后面直接 pass，出错了没有任何痕迹（%d 天）'
-                       % t['age'],
+        ev.append(S.ev(tr('异常被吞掉：except 后面直接 pass，出错了没有任何痕迹（%d 天）',
+                          'swallowed exception: `except` followed by a bare pass, '
+                          'so a failure leaves no trace (%d days)') % t['age'],
                        path=t['path'], line=t['line'], kind='swallow', weight=1.4))
     if bug_stale:
-        ev.append(S.ev('%d 张 bug 单挂了超过 %d 天没动' % (bug_stale, STALE_DAYS),
+        ev.append(S.ev(tr('%d 张 bug 单挂了超过 %d 天没动',
+                          '%d bug tickets untouched for over %d days') % (bug_stale, STALE_DAYS),
                        kind='stale_ticket', weight=bug_stale))
     if tune_stale:
-        ev.append(S.ev('%d 张调优单挂了超过 %d 天没动——建议出了没人接'
+        ev.append(S.ev(tr('%d 张调优单挂了超过 %d 天没动——建议出了没人接',
+                          '%d tuning tickets untouched for over %d days — '
+                          'the advice went out and nobody picked it up')
                        % (tune_stale, STALE_DAYS),
                        kind='stale_tune', weight=tune_stale * 0.4))
     if rows and fake_n:
-        ev.append(S.ev('%d 张单关了但没有回归实跑记录' % fake_n,
+        ev.append(S.ev(tr('%d 张单关了但没有回归实跑记录',
+                          '%d tickets closed without an actual regression run') % fake_n,
                        kind='fake_close', weight=fake_n))
 
-    summary = ('代码里 %d 处 TODO/FIXME/HACK（密度 %.1f／千行，最老 %d 天）、'
-               '%d 处静默吞异常（%.1f／千行）'
-               % (len(todos), density, oldest, len(swallows), swallow_density))
+    summary = tr(
+        '代码里 %d 处 TODO/FIXME/HACK（密度 %.1f／千行，最老 %d 天）、'
+        '%d 处静默吞异常（%.1f／千行）',
+        '%d TODO/FIXME/HACK markers (%.1f per 1k lines, oldest %d days), '
+        '%d swallowed exceptions (%.1f per 1k lines)'
+    ) % (len(todos), density, oldest, len(swallows), swallow_density)
     if not todos:
-        summary += '；零 TODO 不等于没问题——是问题没被写下来'
+        summary += tr('；零 TODO 不等于没问题——是问题没被写下来',
+                      '; zero TODOs does not mean no problems — it means '
+                      'nobody wrote them down')
     if rows:
-        summary += ('；工单 %d 张：bug 未结 %d（超期 %d）、调优未结 %d（超期 %d）、假关 %d'
-                    % (len(rows), bug_open, bug_stale, tune_open, tune_stale, fake_n))
+        summary += tr('；工单 %d 张：bug 未结 %d（超期 %d）、调优未结 %d（超期 %d）、假关 %d',
+                      '; %d tickets: %d bugs open (%d overdue), '
+                      '%d tuning open (%d overdue), %d closed without a run') \
+            % (len(rows), bug_open, bug_stale, tune_open, tune_stale, fake_n)
     else:
         summary += '；%s' % why
 
     return S.result(
-        's5', '缺陷', '挂着没动的单，和没登记的隐患', score, summary,
+        's5', tr('缺陷', 'Defects'),
+        tr('挂着没动的单，和没登记的隐患',
+           'tickets sitting still, and hazards nobody logged'), score, summary,
         metrics={
             'todo_total': len(todos), 'todo_density': round(density, 2),
             'todo_oldest_days': oldest, 'swallow_total': len(swallows),
@@ -250,4 +267,4 @@ def run(root):
         },
         evidence=ev,
         gaps=[{'metric': 'swallow_density', 'now': round(swallow_density, 2),
-               'target': 0.5, 'label': '静默吞异常（每千行）'}])
+               'target': 0.5, 'label': tr('静默吞异常（每千行）', 'swallowed exceptions (per 1k lines)')}])

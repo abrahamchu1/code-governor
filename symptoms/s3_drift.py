@@ -28,6 +28,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from lib import common as C          # noqa: E402
+from lib.i18n import tr              # noqa: E402
 from symptoms import common as S     # noqa: E402
 from symptoms import thresholds as T  # noqa: E402
 
@@ -192,8 +193,12 @@ def run(root):
     items, partial = S.collect_src(root)
     total = len(items)
     if not total:
-        return S.result('s3', '漂移', '还有多少代码没人讲得清', 100,
-                        '没有可解析的源码（.py/.js/.ts），本项不判', metrics={'files': 0})
+        return S.result('s3', tr('漂移', 'Drift'),
+                        tr('还有多少代码没人讲得清',
+                           'how much of this code nobody can explain'), 100,
+                        tr('没有可解析的源码（.py/.js/.ts），本项不判',
+                           'no parseable source (.py/.js/.ts); not scored'),
+                        metrics={'files': 0})
 
     doc_text, doc_files, doc_mtime, doc_by_file = _docs(root)
     doc_idx = _doc_index(doc_text)
@@ -279,12 +284,15 @@ def run(root):
     # 大项目照旧逐个文件判，那里的「没被提到」是真的没人解释过它为什么存在。
     if total < MIN_FILES:
         cover_rate = 1.0 if doc_files else 0.0
-        cover_txt = ('有 %d 份 md；%d 个文件的小项目不逐个点名'
+        cover_txt = (tr('有 %d 份 md；%d 个文件的小项目不逐个点名',
+                        '%d md files; a %d-file project is not checked file by file')
                      % (doc_files, total) if doc_files
-                     else '%d 个文件但一份 md 都没有' % total)
+                     else tr('%d 个文件但一份 md 都没有',
+                             '%d files and not a single md') % total)
     else:
         cover_rate = len(covered) / float(total)
-        cover_txt = '文档提到过 %d 个（覆盖 %.0f%%）' % (len(covered), cover_rate * 100)
+        cover_txt = tr('文档提到过 %d 个（覆盖 %.0f%%）',
+                              '%d mentioned in docs (%.0f%% covered)') % (len(covered), cover_rate * 100)
     orphan_rate = len(orphans) / float(total)
     py_n = sum(1 for e in items if e.get('lang', 'py') == 'py')
     silent.sort(key=lambda x: -x[2])
@@ -317,31 +325,45 @@ def run(root):
 
     ev = []
     for r in orphans[:5]:
-        ev.append(S.ev('既不被人 import，也没有入口——没人知道它该不该留',
+        ev.append(S.ev(tr('既不被人 import，也没有入口——没人知道它该不该留',
+                       'nothing imports it and nothing enters through it — '
+                       'nobody knows whether it should still be here'),
                        path=r, kind='orphan', weight=1.5))
     for r, age, n in silent[:4]:
-        ev.append(S.ev('%d 天没改过，但还被 %d 个文件引用' % (age, n),
+        ev.append(S.ev(tr('%d 天没改过，但还被 %d 个文件引用',
+                          'untouched for %d days, still imported by %d files') % (age, n),
                        path=r, kind='silent', weight=1.2))
     for x in stale_doc[:4]:
-        when = '今天' if x['days'] <= 0 else ('%d 天前' % x['days'])
-        ev.append(S.ev('%s改过代码，同目录的说明没跟着动' % when,
+        when = (tr('今天', 'today') if x['days'] <= 0
+                else tr('%d 天前', '%d days ago') % x['days'])
+        ev.append(S.ev(tr('%s改过代码，同目录的说明没跟着动',
+                          'code changed %s; the docs beside it did not follow') % when,
                        path=x['path'], kind='stale_doc', weight=1.5))
     for x in no_doc[:4]:
-        ev.append(S.ev('公开函数 `%s` 没有一句话说明它做什么' % x['name'],
+        ev.append(S.ev(tr('公开函数 `%s` 没有一句话说明它做什么',
+                          'public function `%s` has no sentence saying what it does') % x['name'],
                        path=x['path'], line=x['line'], kind='no_docstring', weight=1.0))
     for r in no_module_doc[:3]:
-        ev.append(S.ev('文件开头没有一句话说明它为什么存在', path=r,
+        ev.append(S.ev(tr('文件开头没有一句话说明它为什么存在',
+                       'the file does not open with a sentence saying why it exists'), path=r,
                        kind='no_module_doc', weight=1.0))
-    summary = ('%d 个源文件（py %d／js·ts %d），%s；'
-               '孤儿 %d 个、沉默 %d 个；公开函数 %d 个没写说明（docstring 覆盖 %.0f%%）、'
-               '%d 个文件改了代码没动文档、%d 个文件没有模块说明；工程内 %d 份 md'
-               % (total, py_n, total - py_n, cover_txt,
-                  len(orphans), len(silent),
-                  len(no_doc), docstring_rate * 100, len(stale_doc),
-                  len(no_module_doc), doc_files))
+    summary = tr(
+        '%d 个源文件（py %d／js·ts %d），%s；'
+        '孤儿 %d 个、沉默 %d 个；公开函数 %d 个没写说明（docstring 覆盖 %.0f%%）、'
+        '%d 个文件改了代码没动文档、%d 个文件没有模块说明；工程内 %d 份 md',
+        '%d source files (py %d / js·ts %d), %s; '
+        '%d orphans, %d silent; %d public functions undocumented '
+        '(%.0f%% docstring coverage), %d files changed without their docs, '
+        '%d files with no module note; %d md files in the project'
+    ) % (total, py_n, total - py_n, cover_txt,
+         len(orphans), len(silent),
+         len(no_doc), docstring_rate * 100, len(stale_doc),
+         len(no_module_doc), doc_files)
 
     return S.result(
-        's3', '漂移', '还有多少代码没人讲得清', score, summary,
+        's3', tr('漂移', 'Drift'),
+        tr('还有多少代码没人讲得清',
+           'how much of this code nobody can explain'), score, summary,
         metrics={
             'files': total, 'doc_files': doc_files,
             'covered': len(covered), 'cover_rate': round(cover_rate, 3),
@@ -354,8 +376,8 @@ def run(root):
         evidence=ev,
         gaps=[{'metric': 'cover_rate', 'now': round(cover_rate, 3),
                'target': T.get('thresholds.s3.cover_target', 0.60),
-               'label': '文档覆盖率'},
-              {'metric': 'orphans', 'now': len(orphans), 'target': 0, 'label': '孤儿文件'},
+               'label': tr('文档覆盖率', 'doc coverage')},
+              {'metric': 'orphans', 'now': len(orphans), 'target': 0, 'label': tr('孤儿文件', 'orphan files')},
               {'metric': 'docstring_rate', 'now': round(docstring_rate, 3),
                'target': T.get('thresholds.s3.docstring_target', 0.8),
-               'label': 'docstring 覆盖率'}])
+               'label': tr('docstring 覆盖率', 'docstring coverage')}])

@@ -54,6 +54,8 @@ from pathlib import Path
 GOV_HOME = Path(__file__).resolve().parent
 sys.path.insert(0, str(GOV_HOME))
 from lib import common as C  # noqa: E402
+from lib import i18n as I18N  # noqa: E402
+from lib.i18n import tr  # noqa: E402
 
 
 
@@ -109,9 +111,14 @@ def cmd_init(args):
     if only:
         groups = {k: v for k, v in groups.items() if k in only}
     if not groups:
-        print('红线清单是空的，没有可封的东西。')
-        print(f'先编辑 {C.REDLINES_PATH.as_posix()}：加一组 groups，写清 root、paths、why。')
-        print('空着也是对的——红线该由人定，工具不替你决定哪些文件不能动。')
+        print(tr('红线清单是空的，没有可封的东西。',
+                 'The red line list is empty, so there is nothing to seal.'))
+        print(tr('先编辑 %s：加一组 groups，写清 root、paths、why。',
+                 'Edit %s first: add a group under groups with root, paths and why.')
+              % C.REDLINES_PATH.as_posix())
+        print(tr('空着也是对的——红线该由人定，工具不替你决定哪些文件不能动。',
+                 'Leaving it empty is also fine — red lines are the human\'s call; '
+                 'the tool does not decide which files are off limits.'))
         return 1
 
     base = {'sealed_at': C.now_iso(), 'deny': {}, 'pair': {}, 'files': {}}
@@ -151,51 +158,85 @@ def cmd_init(args):
         merged['scoped_at'] = {**(merged.get('scoped_at') or {}),
                                **{k: base['sealed_at'] for k in only}}
         C.save_json(path, merged)
-        print(f'红线基线（只重封 {", ".join(only)}）：{len(base["deny"])} 个禁止项，'
-              f'{len(base["pair"])} 个配对组，{len(base["files"])} 个文件；其余组原样保留')
+        print(tr('红线基线（只重封 %s）：%d 个禁止项，%d 个配对组，%d 个文件；其余组原样保留',
+                 'Red line baseline (re-sealed %s only): %d entries, %d pairings, '
+                 '%d files fingerprinted; other groups untouched')
+              % (', '.join(only), len(base['deny']), len(base['pair']),
+                 len(base['files'])))
     else:
         C.save_json(path, base)
-        print(f'红线基线：{len(base["deny"])} 个禁止项，{len(base["pair"])} 个配对组，'
-              f'{len(base["files"])} 个文件')
+        print(tr('红线基线：%d 个禁止项，%d 个配对组，%d 个文件',
+                 'Red line baseline: %d entries, %d pairings, %d files fingerprinted')
+              % (len(base['deny']), len(base['pair']), len(base['files'])))
 
-    print(f'\n基线落在 {C.BASELINE_DIR.as_posix()}')
-    print('之后这些文件一变，gov.py check 的 S6 会指出来。')
-    print('要改它们先 gov.py claim 登记——登记过的不算偷偷改。')
+    print(tr('\n基线落在 %s', '\nBaseline written to %s')
+          % C.BASELINE_DIR.as_posix())
+    print(tr('之后这些文件一变，gov.py check 的 S6 会指出来。',
+             'From now on, if these files change, S6 in gov.py check will say so.'))
+    print(tr('要改它们先 gov.py claim 登记——登记过的不算偷偷改。',
+             'Record the change with gov.py claim first — a registered change '
+             'is not a quiet one.'))
     return 0
+
+
+def ilabel(item):
+    """红线项显示名，口径同 glabel：英文模式优先 label_en，其次 id。"""
+    if I18N.is_en():
+        return item.get('label_en') or item.get('id') or ''
+    return item.get('label') or item.get('id') or ''
+
+
+def glabel(group, key):
+    """红线组显示名。英文模式下没写 label_en 就退回组名（键）。
+
+    不硬翻那个中文标签：它是人写的，翻错了比不翻更糟，而且下次改标签的人
+    不会想到还有一份英文在别处。组名是 redlines.json 里真实存在的键，
+    英文读者照着它去文件里找，找得到；中文标签找得到字，找不到位置。
+    """
+    if I18N.is_en():
+        return group.get('label_en') or key
+    return group.get('label') or key
 
 
 def cmd_status(args):
     """一眼看完：红线封了什么、工单池什么样、上次体检多少分。"""
     base = C.load_json(C.BASELINE_DIR / 'redline.json', {}) or {}
     groups = (C.load_json(C.REDLINES_PATH, {}) or {}).get('groups') or {}
-    print('红线')
+    print(tr('红线', 'Red lines'))
     if not groups:
-        print('  清单是空的——还没有任何文件受保护。')
+        print(tr('  清单是空的——还没有任何文件受保护。',
+                 '  the list is empty — nothing is protected yet.'))
     else:
         n_items = sum(len(g.get('deny') or []) for g in groups.values())
         n_files = len(base.get('files') or {})
-        print(f'  {len(groups)} 组 · {n_items} 个禁止项 · {n_files} 个文件有指纹')
+        print(tr('  %d 组 · %d 个禁止项 · %d 个文件有指纹',
+                 '  %d groups · %d entries · %d files fingerprinted')
+              % (len(groups), n_items, n_files))
         for gk, g in groups.items():
             items = g.get('deny') or []
-            names = '、'.join(i.get('label') or i.get('id') or '' for i in items[:3])
-            print(f'    {g.get("label") or gk}：{len(items)} 项（{names}'
-                  + ('…' if len(items) > 3 else '') + '）')
+            names = tr('、', ', ').join(ilabel(i) for i in items[:3])
+            print(tr('    %s：%d 项（%s%s）', '    %s: %d entries (%s%s)')
+                  % (glabel(g, gk), len(items), names,
+                     '…' if len(items) > 3 else ''))
     if base.get('sealed_at'):
-        print(f'  封于 {(base.get("sealed_at") or "")[:16].replace("T", " ")}')
+        print(tr('  封于 %s', '  sealed %s')
+              % (base.get('sealed_at') or '')[:16].replace('T', ' '))
     else:
-        print('  还没封基线：gov.py init')
+        print(tr('  还没封基线：gov.py init', '  no baseline yet: gov.py init'))
 
-    print('\n工单')
+    print(tr('\n工单', '\nTickets'))
     try:
         from lib import tickets as T
         st = T.stats(T.load())
         pend = T.pending_backlog()
-        print(f'  待修 {st.get("fixing", 0)} · 待验 {st.get("verifying", 0)} · '
-              f'已关 {st.get("closed", 0)} · 回写待并入 {len(pend)}')
+        print(tr('  待修 %d · 待验 %d · 已关 %d · 回写待并入 %d',
+                 '  to fix %d · to verify %d · closed %d · write-backs pending %d')
+              % (st.get('fixing', 0), st.get('verifying', 0),
+                 st.get('closed', 0), len(pend)))
     except Exception as exc:      # 工单池坏了不能把状态命令一起拖死
-        print(f'  读不出（{exc}）')
+        print(tr('  读不出（%s）', '  unreadable (%s)') % exc)
 
-    print('\n体检')
+    print(tr('\n体检', '\nLast check'))
     hist = C.STATE_DIR / 'check_history.jsonl'
     last = None
     if hist.exists():
@@ -206,10 +247,18 @@ def cmd_status(args):
         except (OSError, ValueError):
             last = None
     if last:
-        print(f'  最近一次 {last.get("score")} 分 · {last.get("grade") or ""}'
-              f'（{(last.get("at") or "")[:16].replace("T", " ")} · {last.get("root") or ""}）')
+        # 历史里的 grade 是当时按中文写下的。英文模式直接读它会出中文，
+        # 所以按分数现查一次档位——同一份分数，两种语言说法。
+        from symptoms import thresholds as TH
+        g = last.get('grade') or ''
+        print(tr('  最近一次 %s 分 · %s（%s · %s）',
+                 '  last %s · %s (%s · %s)')
+              % (last.get('score'),
+                 tr(g, TH.GRADE_EN.get(g, g)) if g else '',
+                 (last.get('at') or '')[:16].replace('T', ' '),
+                 last.get('root') or ''))
     else:
-        print('  还没跑过：gov.py check .')
+        print(tr('  还没跑过：gov.py check .', '  never run: gov.py check .'))
     return 0
 
 
@@ -231,7 +280,8 @@ def _claim_id(now, taken: set[str]) -> str:
         cid = f'c{base + bump}'
         if cid not in taken:
             return cid
-    raise SystemExit('!! 编号在同一分钟内撞满了 120 个，稍等再试')
+    raise SystemExit(tr('!! 编号在同一分钟内撞满了 120 个，稍等再试',
+                        '!! 120 ids collided within the same minute; try again in a moment'))
 
 
 FILE_LOCK_TIMEOUT = 15.0   # 等锁上限：拿不到就报错退出，不无限等
@@ -265,8 +315,12 @@ def _registry_lock(reg_path: Path):
             except FileNotFoundError:
                 continue
             if time.monotonic() > deadline:
-                raise SystemExit(f'!! 拿不到登记锁（{lock}）：另一条 claim 正在写，'
-                                 f'或者锁文件是上次崩溃留下的。确认没人写之后删掉它再试。')
+                raise SystemExit(tr(
+                    '!! 拿不到登记锁（%s）：另一条 claim 正在写，'
+                    '或者锁文件是上次崩溃留下的。确认没人写之后删掉它再试。',
+                    '!! cannot take the registry lock (%s): another claim is '
+                    'writing, or the lock file was left by a crash. Make sure '
+                    'nobody is writing, delete it, and try again.') % lock)
             time.sleep(0.05)
     try:
         os.write(fd, f'{os.getpid()} {datetime.now().isoformat(timespec="seconds")}'.encode())
@@ -295,7 +349,8 @@ def cmd_claim(args):
         else:
             paths.append((Path.cwd() / q).resolve().as_posix())
     if not paths:
-        raise SystemExit('!! 至少给一个 -p 路径（这次改动落在哪个目录/文件）')
+        raise SystemExit(tr('!! 至少给一个 -p 路径（这次改动落在哪个目录/文件）',
+                            '!! give at least one -p path (what this change touches)'))
     with _registry_lock(reg_path):
         reg = C.load_json(reg_path) or {'claims': []}
         taken = {c.get('id') for c in reg.get('claims') or [] if c.get('id')}
@@ -311,11 +366,18 @@ def cmd_claim(args):
         }
         reg.setdefault('claims', []).append(item)
         C.save_json(reg_path, reg)
-    miss = [zh for k, zh in (('note', '改了什么'), ('impact', '影响面'), ('ran', '实跑结果'))
+    miss = [zh for k, zh in (('note', tr('改了什么', 'what changed')),
+                             ('impact', tr('影响面', 'what it touches')),
+                             ('ran', tr('实跑结果', 'what you actually ran')))
             if not item[k]]
-    print(f'已登记 {item["id"]}：{len(paths)} 个路径，{args.hours}h 内有效')
+    print(tr('已登记 %s：%d 个路径，%dh 内有效',
+             'Recorded %s: %d paths, valid for %dh')
+          % (item['id'], len(paths), args.hours))
     if miss:
-        print(f'  ! 缺 {("、".join(miss))} —— 守门官会把它算成「登记不全」。')
+        print(tr('  ! 缺 %s —— 守门官会把它算成「登记不全」。',
+                 '  ! missing %s — the gate will count this as an incomplete record.')
+              % tr('、', ', ').join(miss))
+
     return 0
 
 
@@ -323,7 +385,8 @@ def cmd_case(args):
     """案卷：一条判据的来龙去脉——谁提的、为什么、改了哪次。"""
     C.ensure_dirs()
     if not args.title:
-        raise SystemExit('!! 缺标题：-t "一句话说清这次事故"')
+        raise SystemExit(tr('!! 缺标题：-t "一句话说清这次事故"',
+                            '!! no title: -t "one sentence on what went wrong"'))
     now = datetime.now()
     cid = args.id or f'{now.strftime("%Y%m%d")}-{len(list(C.CASES_DIR.glob("*.json"))) + 1:02d}'
     case = {
@@ -336,9 +399,11 @@ def cmd_case(args):
         'regression': {'cmd': args.regress or '', 'last_run': None, 'last_result': None},
     }
     C.save_json(C.CASES_DIR / f'{cid}.json', case)
-    print(f'已立案 {cid}：{args.title}')
+    print(tr('已立案 %s：%s', 'Case opened %s: %s') % (cid, args.title))
     if not args.regress:
-        print('  ! 没给回归命令。复盘官不会让它结案——结案的标准是「以后再现会自动报警」。')
+        print(tr('  ! 没给回归命令。复盘官不会让它结案——结案的标准是「以后再现会自动报警」。',
+                 '  ! no regression command. This case cannot be closed without one '
+                 '— the bar is "if it happens again, something alarms on its own".'))
     return 0
 
 
@@ -356,7 +421,9 @@ def cmd_ticket(args):
         verdict = 'accept' if getattr(args, 'accept', False) else (
             'reject' if getattr(args, 'reject', False) else '')
         if not args.tid:
-            raise SystemExit('!! 复核要指定工单号：gov.py ticket review T-0187 --accept')
+            raise SystemExit(tr('!! 复核要指定工单号：gov.py ticket review T-0187 --accept',
+                                '!! review needs a ticket id: '
+                                'gov.py ticket review T-0187 --accept'))
         return T.review_ticket(args.tid, verdict,
                                why=(args.message or args.reason or ''),
                                by=args.by or 'human')
@@ -381,18 +448,26 @@ def cmd_backlog(args):
         print(json.dumps(rows, ensure_ascii=False, indent=2))
         return 0
     if not all_rows:
-        print('回写流水还空着。工单关单时会自动记一笔。')
+        print(tr('回写流水还空着。工单关单时会自动记一笔。',
+                 'The write-back ledger is still empty. Closing a ticket adds a line here.'))
         return 0
     none_n = sum(1 for r in all_rows if r.get('target') == 'none')
-    print(f'回写流水 {len(all_rows)} 条（其中决定不加规则 {none_n} 条）· 待并入判据 {len(rows)} 条')
+    print(tr('回写流水 %d 条（其中决定不加规则 %d 条）· 待并入判据 %d 条',
+             '%d rulings recorded (%d decided no new rule) · %d still not in the criteria')
+          % (len(all_rows), none_n, len(rows)))
     for r in rows:
         print(f'  {r["ticket"]}  → {r["target"]}  （{r["at"][:16].replace("T", " ")}）')
         print(f'     {r["entry"]}')
     if rows:
-        print('\n并入方式：把 entry 原句照抄进它声称去的那份文件——')
-        print('  判据（target=criteria）→ criteria.json 的 rules；')
-        print('  红线（target=redlines）→ redlines.json 的 rulings（只记裁定，不动 groups.deny）。')
-        print('entry 原句一出现，这条就自动从未并入列表消失。')
+        print(tr('\n并入方式：把 entry 原句照抄进它声称去的那份文件——',
+                 '\nHow to merge: copy the entry sentence verbatim into the file it claims to belong to —'))
+        print(tr('  判据（target=criteria）→ criteria.json 的 rules；',
+                 '  criteria (target=criteria) → the rules list in criteria.json;'))
+        print(tr('  红线（target=redlines）→ redlines.json 的 rulings（只记裁定，不动 groups.deny）。',
+                 '  red lines (target=redlines) → rulings in redlines.json '
+                 '(records the ruling only, never touches groups.deny).'))
+        print(tr('entry 原句一出现，这条就自动从未并入列表消失。',
+                 'Once that sentence appears there, the item drops off this list by itself.'))
     return 0
 
 
@@ -451,12 +526,15 @@ def cmd_tune(args):
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_text(text, encoding='utf-8', newline='\n')
             except OSError as e:
-                print('  写不了 %s：%s' % (p, e))
+                print(tr('  写不了 %s：%s', '  cannot write %s: %s') % (p, e))
                 return 1
-            print('  任务书：%s' % p)
+            print(tr('  任务书：%s', '  Task sheet: %s') % p)
             print('')
-            print('  下一步：把这份交给模型读，让它按第七节格式交回 JSON，然后')
-            print('    python gov.py tune apply <它交回来的.json> --path %s' % root)
+            print(tr('  下一步：把这份交给模型读，让它按第七节格式交回 JSON，然后',
+                     '  Next: hand this to the model, let it return JSON in the '
+                     'shape described in section seven, then'))
+            print(tr('    python gov.py tune apply <它交回来的.json> --path %s',
+                     '    python gov.py tune apply <the-json-it-returned> --path %s') % root)
         else:
             print(text)
         return 0
@@ -464,53 +542,61 @@ def cmd_tune(args):
     if act == 'apply':
         src = getattr(args, 'plan', None)
         if not src:
-            print('  要指定模型交回来的 JSON：gov.py tune apply plan.json')
+            print(tr('  要指定模型交回来的 JSON：gov.py tune apply plan.json',
+                     '  Name the JSON the model returned: gov.py tune apply plan.json'))
             return 1
         p = Path(src)
         if not p.exists():
-            print('  找不到 %s' % p)
+            print(tr('  找不到 %s', '  not found: %s') % p)
             return 1
         try:
             plan = C.load_json(p, None)
         except (OSError, ValueError) as e:
-            print('  读不了 %s：%s' % (p, e))
+            print(tr('  读不了 %s：%s', '  cannot read %s: %s') % (p, e))
             return 1
         if not isinstance(plan, dict):
-            print('  这份不是 JSON 对象，收不了。')
+            print(tr('  这份不是 JSON 对象，收不了。',
+                     '  This is not a JSON object; it cannot be accepted.'))
             return 1
         TP.save_plan(plan, root)
         made, skipped, bad = TP.apply(plan, root, by=args.by)
         reading = (plan.get('reading') or '').strip()
         if reading:
             print('')
-            print('  这一轮的判断：%s' % reading)
+            print(tr('  这一轮的判断：%s', '  This round\'s reading: %s') % reading)
         print('')
         if made:
-            print('  建单 %d 张（都挂「等复核」）：%s' % (len(made), '、'.join(made)))
+            print(tr('  建单 %d 张（都挂「等复核」）：%s',
+                     '  %d tickets filed (all awaiting review): %s')
+                  % (len(made), tr('、', ', ').join(made)))
         else:
-            print('  没有建单。')
+            print(tr('  没有建单。', '  No tickets filed.'))
         for s in skipped:
-            print('  跳过：%s' % s)
+            print(tr('  跳过：%s', '  skipped: %s') % s)
         for b in bad:
-            print('  打回：%s' % b)
+            print(tr('  打回：%s', '  rejected: %s') % b)
         wh = plan.get('withheld') or []
         if wh:
             print('')
-            print('  模型看到了但建议先不做的 %d 件：' % len(wh))
+            print(tr('  模型看到了但建议先不做的 %d 件：',
+                     '  %d things it saw and decided to hold back:') % len(wh))
             for w in wh[:6]:
                 if isinstance(w, dict) and w.get('title'):
                     print('    · %s —— %s' % (w['title'][:50], (w.get('why') or '')[:60]))
         cn = plan.get('criteria_notes') or []
         if cn:
             print('')
-            print('  判据意见（要不要改由人定，工具不动）：')
+            print(tr('  判据意见（要不要改由人定，工具不动）：',
+                     '  Notes on the criteria (whether to change them is your call; '
+                     'the tool will not touch them):'))
             for c in cn[:6]:
                 if isinstance(c, dict):
                     print('    · %s：%s' % (c.get('line') or '?', (c.get('note') or '')[:70]))
         if made:
             print('')
-            print('  人看完把 block 改成 ready 才算接下：gov.py ticket block %s --as ready'
-                  % made[0])
+            print(tr('  人看完把 block 改成 ready 才算接下：gov.py ticket block %s --as ready',
+                     '  Nothing is accepted until you change block to ready: '
+                     'gov.py ticket block %s --as ready') % made[0])
         return 0
 
     if act == 'status':
@@ -519,30 +605,43 @@ def cmd_tune(args):
         m = TP.gather(root, report=rep)
         gv = (rep.get('tune') or {}).get('goal_view')
         print('')
-        print('  项目 %s · 总分 %s' % (m['name'], rep.get('score')))
+        print(tr('  项目 %s · 总分 %s', '  project %s · score %s')
+              % (m['name'], rep.get('score')))
         if gv and gv.get('lines'):
-            print('  目标 %s' % (gv.get('mission') or '（没写使命）'))
+            print(tr('  目标 %s', '  goals %s')
+                  % (gv.get('mission') or tr('（没写使命）', '(no mission written)')))
             for r in gv['lines']:
-                now = '不适用' if r['now'] is None else '%g' % r['now']
+                now = tr('不适用', 'n/a') if r['now'] is None else '%g' % r['now']
                 tgt = '%g' % r['target']
-                print('    %-3s %-4s 现在 %-4s 目标 %-4s %s'
+                print(tr('    %-3s %-9s 现在 %-4s 目标 %-4s %s',
+                         '    %-3s %-9s now %-4s goal %-4s %s')
                       % (r['line'].upper(), r['name'], now, tgt,
-                         '达标' if r['hit'] else '还差 %g' % r['gap']))
-            print('  %d／%d 达标' % (gv['hit'], gv['total']))
+                         tr('达标', 'met') if r['hit']
+                         else tr('还差 %g', '%g to go') % r['gap']))
+            print(tr('  %d／%d 达标', '  %d of %d met')
+                  % (gv['hit'], gv['total']))
         else:
-            print('  这个项目还没设目标：写 .governor/goals.json，'
-                  '或先用 --goal "s1=90" 试。')
-        print('  未结工单 %d 张 · 驳回记忆 %d 条'
+            print(tr('  这个项目还没设目标：写 .governor/goals.json，'
+                     '或先用 --goal "s1=90" 试。',
+                     '  No goals set for this project yet: write '
+                     '.governor/goals.json, or try --goal "s1=90" first.'))
+        print(tr('  未结工单 %d 张 · 驳回记忆 %d 条',
+                 '  %d open tickets · %d rejected suggestions remembered')
               % (len(m['open_tickets']), len(m['rejected'])))
         if plan:
-            print('  上一轮判断：%s' % ((plan.get('reading') or '')[:90] or '（没写）'))
-            print('  上一轮给了 %d 件建议' % len(plan.get('items') or []))
+            print(tr('  上一轮判断：%s', '  Last round\'s reading: %s')
+                  % ((plan.get('reading') or '')[:90]
+                     or tr('（没写）', '(not written)')))
+            print(tr('  上一轮给了 %d 件建议', '  Last round proposed %d items')
+                  % len(plan.get('items') or []))
         else:
-            print('  还没跑过调优会话。第一步：gov.py tune brief')
+            print(tr('  还没跑过调优会话。第一步：gov.py tune brief',
+                     '  No tuning session yet. Start with: gov.py tune brief'))
         print('')
         return 0
 
-    print('  用法：gov.py tune brief｜apply <plan.json>｜status')
+    print(tr('  用法：gov.py tune brief｜apply <plan.json>｜status',
+             '  usage: gov.py tune brief | apply <plan.json> | status'))
     return 1
 
 
@@ -578,11 +677,11 @@ def cmd_check(args):
         # 独立报告：给不在这个仓库里的人看。终端那六行要短，这份要能自己站住。
         from lib import check_report as CR
         out = C.STATE_DIR.parent / 'reports' / (
-            '体检-%s.html' % Path(root).resolve().name)
+            tr('体检-%s.html', 'check-%s.html') % Path(root).resolve().name)
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(CR.render(rep), encoding='utf-8', newline='\n')
         print('')
-        print('  报告：%s' % out)
+        print(tr('  报告：%s', '  report: %s') % out)
 
     if getattr(args, 'to_ticket', False):
         from symptoms import to_ticket
@@ -590,12 +689,15 @@ def cmd_check(args):
         made, skipped = to_ticket.create(plans, root, by=args.by)
         print('')
         if made:
-            print('  建单 %d 张：%s' % (len(made), '、'.join(made)))
+            print(tr('  建单 %d 张：%s', '  %d tickets filed: %s')
+                  % (len(made), tr('、', ', ').join(made)))
         for t in skipped:
-            print('  跳过（池里已有同类未结单）：%s' % t)
+            print(tr('  跳过（池里已有同类未结单）：%s',
+                     '  skipped (an open ticket of the same kind already exists): %s') % t)
         if not made and not skipped:
-            print('  没有需要建单的发现。')
-        print('  下一步：gov.py ticket list --block ready')
+            print(tr('  没有需要建单的发现。', '  Nothing worth filing.'))
+        print(tr('  下一步：gov.py ticket list --block ready',
+                 '  next: gov.py ticket list --block ready'))
         print('')
     return 0
 
@@ -608,52 +710,64 @@ BLOAT_RULE_KEYS = ('fat_file_lines', 'huge_file_lines', 'lines_per_feature',
 
 def build_parser():
     """搭命令行解析器。所有子命令都挂在这里。"""
-    ap = argparse.ArgumentParser(prog='gov.py', description='治理器 · 主控')
+    ap = argparse.ArgumentParser(prog='gov.py', description=tr('治理器 · 主控', 'code-governor · main entry'))
     sub = ap.add_subparsers(dest='cmd')
 
-    p = sub.add_parser('init', help='封红线基线：记下受保护文件此刻的指纹')
-    p.add_argument('--only', help='只重封这几组（逗号分隔的组名），其余保留原基线')
+    p = sub.add_parser('init', help=tr('封红线基线：记下受保护文件此刻的指纹',
+                                'seal the red line baseline: fingerprint the protected files as they are now'))
+    p.add_argument('--only', help=tr('只重封这几组（逗号分隔的组名），其余保留原基线',
+                            're-seal only these groups (comma separated); the rest keep their baseline'))
     p.set_defaults(func=cmd_init)
 
-    p = sub.add_parser('status', help='一眼看完：红线、工单、上次体检')
+    p = sub.add_parser('status', help=tr('一眼看完：红线、工单、上次体检',
+                              'one screen: red lines, tickets, last check'))
     p.set_defaults(func=cmd_status)
 
-    p = sub.add_parser('claim', help='登记一次变更')
-    p.add_argument('-m', '--message', help='改了什么')
-    p.add_argument('--impact', help='影响面')
-    p.add_argument('--ran', help='实跑结果')
-    p.add_argument('-p', '--path', action='append', help='涉及路径，可多次')
-    p.add_argument('--by', help='谁登的')
-    p.add_argument('--hours', type=int, default=24, help='有效期，默认 24 小时')
+    p = sub.add_parser('claim', help=tr('登记一次变更', 'record a change'))
+    p.add_argument('-m', '--message', help=tr('改了什么', 'what changed'))
+    p.add_argument('--impact', help=tr('影响面', 'what it touches'))
+    p.add_argument('--ran', help=tr('实跑结果', 'what you actually ran'))
+    p.add_argument('-p', '--path', action='append', help=tr('涉及路径，可多次', 'paths involved, repeatable'))
+    p.add_argument('--by', help=tr('谁登的', 'who recorded it'))
+    p.add_argument('--hours', type=int, default=24, help=tr('有效期，默认 24 小时', 'valid for this many hours, default 24'))
     p.set_defaults(func=cmd_claim)
 
-    p = sub.add_parser('case', help='立事故案')
+    p = sub.add_parser('case', help=tr('立事故案', 'open an incident case'))
     p.add_argument('-t', '--title')
     p.add_argument('-s', '--severity', default='mid', choices=['high', 'mid', 'low'])
-    p.add_argument('-m', '--message', help='现象 / 根因 / 损失')
-    p.add_argument('--regress', help='回归命令')
+    p.add_argument('-m', '--message', help=tr('现象 / 根因 / 损失', 'symptom / root cause / damage'))
+    p.add_argument('--regress', help=tr('回归命令', 'regression command'))
     p.add_argument('--id')
     p.set_defaults(func=cmd_case)
 
     # 主名 retro：review 同时是「复盘官」（事故结案）的名字，
     # 两个 review 撞在一起，run_page 里 `-o review` 与 `review` 分不清，已经错过一次。
-    p = sub.add_parser('ticket', help='工单池（巡检与对话的发现直接进这里）')
+    p = sub.add_parser('ticket', help=tr('工单池（巡检与对话的发现直接进这里）',
+                              'the ticket pool (findings from checks and conversations land here)'))
     p.add_argument("action",
-                   help="new/pick/list/show/audit/block/start/run/submit/verify/close"
-                        "/notaken/wontfix/delete；复核：review --accept|--reject；"
-                        "收与记：intake（收巡检+对话，验真通过直接建单）"
-                        "/note（对话里发现一条，当场建单）/purge（清已关单）")
-    p.add_argument('tid', nargs='?', help='工单编号，如 T-0001')
+                   help=tr("new/pick/list/show/audit/block/start/run/submit/verify/close"
+                           "/notaken/wontfix/delete；复核：review --accept|--reject；"
+                           "收与记：intake（收巡检+对话，验真通过直接建单）"
+                           "/note（对话里发现一条，当场建单）/purge（清已关单）",
+                           "new/pick/list/show/audit/block/start/run/submit/verify/close"
+                           "/notaken/wontfix/delete; review: review --accept|--reject; "
+                           "intake: take findings from checks and conversations; "
+                           "/note: one finding from a conversation; /purge: drop closed"))
+    p.add_argument('tid', nargs='?', help=tr('工单编号，如 T-0001', 'ticket id, e.g. T-0001'))
     p.add_argument('-t', '--title')
-    p.add_argument('--from', dest='source', help='哪个官报的')
-    p.add_argument('--code', help='发现代码')
+    p.add_argument('--from', dest='source', help=tr('哪个官报的', 'which check reported it'))
+    p.add_argument('--code', help=tr('发现代码', 'where it was found'))
     p.add_argument('-s', '--severity', default='mid', choices=['high', 'mid', 'low'])
     p.add_argument('-p', '--path', action='append')
     p.add_argument('-m', '--message')
     p.add_argument('--by')
-    p.add_argument('--claim', help='submit 用：claim 编号，必须真在登记簿里且没过期')
-    p.add_argument('--cmd', help='verify 用：回归命令。python x.py／x.py／pytest／'
-                                 'pytest -q／x.bat 都认，不必只写 python 脚本')
+    p.add_argument('--claim', help=tr('submit 用：claim 编号，必须真在登记簿里且没过期',
+                            'for submit: the claim id; it must exist in the register and not be expired'))
+    p.add_argument('--cmd', help=tr('verify 用：回归命令。python x.py／x.py／pytest／'
+                                    'pytest -q／x.bat 都认，不必只写 python 脚本',
+                                    'for verify: the regression command. '
+                                    'python x.py / x.py / pytest / pytest -q / '
+                                    'x.bat all work; it need not be a python script'))
     p.add_argument('--run', action='store_true')
     p.add_argument('--rule', choices=['criteria', 'redlines', 'none'])
     p.add_argument('--entry')
@@ -661,84 +775,154 @@ def build_parser():
     p.add_argument('--state')
     p.add_argument('--block', dest='block',
                    choices=['ready', 'review', 'external', 'rule', 'record'],
-                   help='卡在哪：ready 可动手／external 等人／rule 等口径／record 等登记。'
-                        'list 时当过滤条件，block 动作时是标注值')
+                   help=tr('卡在哪：ready 可动手／external 等人／rule 等口径／record 等登记。'
+                           'list 时当过滤条件，block 动作时是标注值',
+                           'where it is stuck: ready / external / rule / record. '
+                           'A filter for list, a value for block'))
     p.add_argument('--as', dest='block_as',
                    choices=['ready', 'review', 'external', 'rule', 'record'],
-                   help='同 --block，block 动作用这个写法更像人话：ticket block T-1 --as ready')
+                   help=tr('同 --block，block 动作用这个写法更像人话：ticket block T-1 --as ready',
+                            'same as --block; reads better on block: ticket block T-1 --as ready'))
     p.add_argument('--accept', action='store_true',
-                   help='review 用：接下这条建议（卡点改可动手）')
+                   help=tr('review 用：接下这条建议（卡点改可动手）',
+                            'for review: accept this advice (moves it to ready)'))
     p.add_argument('--reject', action='store_true',
-                   help='review 用：驳回这条建议（必须配 -m 写理由，进否决记忆）')
+                   help=tr('review 用：驳回这条建议（必须配 -m 写理由，进否决记忆）',
+                            'for review: reject this advice (needs -m with a reason; '
+                            'the reason goes into rejection memory)'))
     p.add_argument('--kind', choices=['bug', 'tune'],
-                   help='bug=东西不对（不修会出错）／tune=东西对但不够好（体积/迁移/文档）')
-    p.add_argument('--pick', type=int, help='从 gov.py ticket pick 的编号里挑一条立单')
+                   help=tr('bug=东西不对（不修会出错）／tune=东西对但不够好（体积/迁移/文档）',
+                            'bug = wrong (will break) / tune = right but not good enough '
+                            '(size / migration / docs)'))
+    p.add_argument('--pick', type=int, help=tr('从 gov.py ticket pick 的编号里挑一条立单',
+                            'pick one id from gov.py ticket pick and file it'))
     p.add_argument('--page',
-                   help='从哪一页立起来的（standard/redline/goal/align/bloat/tickets）')
+                   help=tr('从哪一页立起来的（standard/redline/goal/align/bloat/tickets）',
+                            'which page it came from (standard/redline/goal/align/bloat/tickets)'))
     p.add_argument('--force', action='store_true',
-                   help='关单时用：结论还在也放行。只放开这一条，登记/回归/回写仍然要齐')
+                   help=tr('关单时用：结论还在也放行。只放开这一条，登记/回归/回写仍然要齐',
+                            'for close: let it through even though findings remain. '
+                            'Only this gate opens; claim / regression / write-back still required'))
     p.add_argument('--only', default='patrol,dialog',
-                   help='intake 用：只收哪几个来源（patrol,dialog），默认都收')
-    p.add_argument('--all', action='store_true', help='（已废：候选池已取消）')
-    p.add_argument('--json', action='store_true', help='list 用：输出原始 JSON')
+                   help=tr('intake 用：只收哪几个来源（patrol,dialog），默认都收',
+                            'for intake: which sources to take (patrol,dialog); all by default'))
+    p.add_argument('--all', action='store_true', help=tr('（已废：候选池已取消）', '(removed: the candidate pool is gone)'))
+    p.add_argument('--json', action='store_true', help=tr('list 用：输出原始 JSON', 'for list: print raw JSON'))
     p.add_argument('--dry', action='store_true',
-                   help='purge 用：只算不写，先看会删哪几条')
-    p.add_argument('--quote', help='note 用：对话里的原话（证据）')
-    p.add_argument('--session', help='note 用：会话号/日期标识，便于回查')
+                   help=tr('purge 用：只算不写，先看会删哪几条',
+                            'for purge: report only, see what would be deleted'))
+    p.add_argument('--quote', help=tr('note 用：对话里的原话（证据）',
+                            'for note: the exact words from the conversation (evidence)'))
+    p.add_argument('--session', help=tr('note 用：会话号/日期标识，便于回查',
+                            'for note: session id or date, so it can be found again'))
     p.add_argument('--source', default='dialog', choices=['dialog', 'patrol', 'review'],
-                   help='note 用：这条从哪来。dialog 对话发现／patrol 巡检历史／review 复盘建议')
-    p.add_argument('--source-label', help='note 用：来源的一句话，如「复盘 · 2026-11-22 架构轴」')
+                   help=tr('note 用：这条从哪来。dialog 对话发现／patrol 巡检历史／review 复盘建议',
+                            'for note: where it came from. dialog / patrol / review'))
+    p.add_argument('--source-label', help=tr('note 用：来源的一句话，如「复盘 · 2026-11-22 架构轴」',
+                            'for note: one line on the source'))
     p.set_defaults(func=cmd_ticket)
 
-    p = sub.add_parser('backlog', help='关单回写：哪条还没进判据')
+    p = sub.add_parser('backlog', help=tr('关单回写：哪条还没进判据',
+                              'write-back: which rulings never made it into the criteria'))
     p.add_argument('--json', action='store_true')
     p.set_defaults(func=cmd_backlog)
 
-    p = sub.add_parser('gate', help='事中门')
+    p = sub.add_parser('gate', help=tr('事中门', 'the in-flight gate'))
     p.add_argument('--action', required=True, choices=['edit', 'pack', 'send'])
     p.add_argument('-p', '--path', action='append')
-    p.add_argument('--group', help='只校验某一组配对，如 core/scoring')
+    p.add_argument('--group', help=tr('只校验某一组配对，如 core/scoring',
+                            'check only one pairing, e.g. core/scoring'))
     p.add_argument('--json', action='store_true')
     p.add_argument('-q', '--quiet', action='store_true')
     p.set_defaults(func=cmd_gate)
 
     p = sub.add_parser('check',
-                       help='六条症状线体检：规范/膨胀/漂移/缺陷/红线 + 调优建议')
-    p.add_argument('path', nargs='?', default='.', help='要体检的仓库根目录（默认当前目录）')
-    p.add_argument('--json', action='store_true', help='输出完整 json')
-    p.add_argument('--no-suggest', action='store_true', help='只出检测结果，不生成建议单')
+                       help=tr('六条症状线体检：规范/膨胀/漂移/缺陷/红线 + 调优建议',
+                              'health check over six symptom lines, plus tuning advice'))
+    p.add_argument('path', nargs='?', default='.', help=tr('要体检的仓库根目录（默认当前目录）',
+                            'repo root to check (default: current directory)'))
+    p.add_argument('--json', action='store_true', help=tr('输出完整 json', 'print the full JSON'))
+    p.add_argument('--no-suggest', action='store_true', help=tr('只出检测结果，不生成建议单',
+                            'findings only, no advice list'))
     p.add_argument('--to-ticket', action='store_true',
-                   help='把检测发现落成工单（走工单闭环；红线不出单，那是人的判断）')
+                   help=tr('把检测发现落成工单（走工单闭环；红线不出单，那是人的判断）',
+                            'file the findings as tickets (red lines never produce '
+                            'tickets — that is the human\'s call)'))
     p.add_argument('--html', action='store_true',
-                   help='另存一份独立 HTML 报告到 reports/，给不在这个仓库里的人看')
-    p.add_argument('--by', default='check', help='建单署名（默认 check）')
+                   help=tr('另存一份独立 HTML 报告到 reports/，给不在这个仓库里的人看',
+                            'also write a standalone HTML report to reports/, '
+                            'for people who are not in this repo'))
+    p.add_argument('--by', default='check', help=tr('建单署名（默认 check）', 'who files the tickets (default: check)'))
     p.add_argument('--goal', default=None,
-                   help='临时给目标，如 "s1=90,s3=95"；不给就读 <目录>/.governor/goals.json')
+                   help=tr('临时给目标，如 "s1=90,s3=95"；不给就读 <目录>/.governor/goals.json',
+                            'ad-hoc goals, e.g. "s1=90,s3=95"; otherwise reads '
+                            '<dir>/.governor/goals.json'))
     p.add_argument('--changed', action='store_true',
-                   help='只查 git 改动的 .py（pre-commit 用；不跑全仓 S2/S3/S6）')
+                   help=tr('只查 git 改动的 .py（pre-commit 用；不跑全仓 S2/S3/S6）',
+                            'only .py files changed in git (for pre-commit; '
+                            'skips repo-wide S2/S3/S6)'))
     p.add_argument('--strict', action='store_true',
-                   help='配 --changed：出现会扩散的问题（克隆/撞名/影子文件）时非零退出')
+                   help=tr('配 --changed：出现会扩散的问题（克隆/撞名/影子文件）时非零退出',
+                            'with --changed: exit non-zero on findings that spread '
+                            '(clones / collisions / shadow files)'))
     p.set_defaults(func=cmd_check)
 
     p = sub.add_parser('tune',
-                       help='调优会话：出任务书给模型 → 收它的判断 → 落工单')
+                       help=tr('调优会话：出任务书给模型 → 收它的判断 → 落工单',
+                              'tuning session: brief for the model → take its '
+                              'judgement → file tickets'))
     p.add_argument('action', nargs='?', default='brief',
                    choices=['brief', 'apply', 'status'],
-                   help='brief=出任务书／apply=收模型交回的 JSON／status=看目标与上一轮')
+                   help=tr('brief=出任务书／apply=收模型交回的 JSON／status=看目标与上一轮',
+                            'brief = write the task sheet / apply = take the JSON '
+                            'back / status = goals and last round'))
     p.add_argument('plan', nargs='?', default=None,
-                   help='apply 用：模型交回来的 JSON 路径')
-    p.add_argument('--path', default='.', help='项目根目录（默认当前目录）')
+                   help=tr('apply 用：模型交回来的 JSON 路径',
+                            'for apply: path to the JSON the model returned'))
+    p.add_argument('--path', default='.', help=tr('项目根目录（默认当前目录）', 'project root (default: current directory)'))
     p.add_argument('--out', default=None,
-                   help='brief 用：写到文件而不是打印（建议 .governor/brief.md）')
-    p.add_argument('--by', default='tune', help='建单署名')
+                   help=tr('brief 用：写到文件而不是打印（建议 .governor/brief.md）',
+                            'for brief: write to a file instead of stdout '
+                            '(.governor/brief.md works well)'))
+    p.add_argument('--by', default='tune', help=tr('建单署名', 'who files the tickets'))
     p.set_defaults(func=cmd_tune)
 
     return ap
 
 
+def _take_lang(argv):
+    """把 `--lang xx` 从参数里摘出来，放在哪儿都认。
+
+    为什么不用 argparse 的全局参数：argparse 里全局参数得写在子命令前面
+    （`gov.py --lang en check`），但没人这么写，所有人都会写
+    `gov.py check --lang en`。与其教育用户，不如两种都收。
+    """
+    out, lang = [], None
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == '--lang' and i + 1 < len(argv):
+            lang = argv[i + 1]
+            i += 2
+            continue
+        if a.startswith('--lang='):
+            lang = a.split('=', 1)[1]
+            i += 1
+            continue
+        out.append(a)
+        i += 1
+    return out, lang
+
+
 def main():
+    argv, lang = _take_lang(sys.argv[1:])
+    # 命令行 > 环境变量 > 中文。CI 里设 GOV_LANG=en 就能固定英文。
+    if lang is not None:
+        I18N.set_lang(lang)
+    else:
+        I18N.from_env()
     ap = build_parser()
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     if not getattr(args, 'func', None):
         ap.print_help()
         return 0

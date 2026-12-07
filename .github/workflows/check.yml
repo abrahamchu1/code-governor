@@ -28,6 +28,11 @@ jobs:
       - name: 单元测试
         run: python -m unittest discover -s tests -v
 
+      - name: 英文输出审计
+        # 这条是防回潮的：已经翻了英文的命令，一旦有人加了一句中文没包 tr()，
+        # 英文用户就会看到半句中文，而作者看不见。闸门按实际输出判，不按改了多少行判。
+        run: python tools/i18n_audit.py
+
       - name: 六线体检
         id: check
         run: |

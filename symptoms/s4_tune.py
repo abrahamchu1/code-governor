@@ -43,9 +43,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from lib import common as C          # noqa: E402
+from lib.i18n import tr              # noqa: E402
 from symptoms import common as S     # noqa: E402
 
-COST_RANK = {'低': 1, '中': 2, '高': 3}
+COST_RANK = {'低': 1, '中': 2, '高': 3}  # i18n: ok —— 排序用的键，显示走 tr
 TOP_N = 3
 
 # 每条线在总分里的权重，与 lib/symptoms.WEIGHTS 同源：病得越重的线，
@@ -163,7 +164,10 @@ def goal_view(lines, goals):
             'hit': now is not None and now >= tgt,
         })
     hit = sum(1 for x in rows if x['hit'])
-    return {'mission': (goals or {}).get('mission') or '',
+    g = goals or {}
+    # 使命是人的话，两种语言各存一份；没写英文就照原文显示。
+    mission = tr(g.get('mission') or '', g.get('mission_en'))
+    return {'mission': mission or '',
             'lines': rows, 'hit': hit, 'total': len(rows)}
 
 
@@ -193,24 +197,38 @@ def _from_s1(r):
     if worst == 'name' and naming:
         nf = m.get('name_files', 0)
         out.append(_sug(
-            '统一 %d 个文件的命名：%d 处空壳名（tmp／data／val 这类）先改掉'
+            tr('统一 %d 个文件的命名：%d 处空壳名（tmp／data／val 这类）先改掉',
+               'Rename across %d files: start with the %d empty names '
+               '(tmp / data / val and friends)')
             % (nf, m.get('name_issues', 0)),
-            '空壳名不表达任何东西，读的人必须读完整段才知道它是什么——'
-            '这是「看不懂自己的代码」最直接的原因',
-            _clean(naming)[:3], 3, '低',
-            '重跑 check：有命名问题的文件占比从 %.0f%% 降下来' % (m.get('name_density', 0) * 100),
+            tr('空壳名不表达任何东西，读的人必须读完整段才知道它是什么——'
+               '这是「看不懂自己的代码」最直接的原因',
+               'An empty name says nothing; a reader has to go through the whole '
+               'block to learn what it is. That is the most direct cause of '
+               '"I cannot read my own code".'),
+            _clean(naming)[:3], 3, tr('低', 'low'),
+            tr('重跑 check：有命名问题的文件占比从 %.0f%% 降下来',
+               're-run check: the share of files with naming issues drops below %.0f%%')
+            % (m.get('name_density', 0) * 100),
             's1', _sev(r)))
         return out
 
     if worst == 'style' and style:
         out.append(_sug(
-            '%d 处简洁问题先挑最重的改：%d 个函数超 80 行、%d 个文件有没用到的 import'
+            tr('%d 处简洁问题先挑最重的改：%d 个函数超 80 行、%d 个文件有没用到的 import',
+               '%d style issues — take the heaviest first: %d functions over '
+               '80 lines, %d files with unused imports')
             % (m.get('style_issues', 0), m.get('style_long_func', 0),
                m.get('style_unused_import', 0) or 0),
-            '同一个文件里既有 200 行的函数又有 10 个没用的 import，'
-            '谁接手都得先花半天读完才知道哪句在生效',
-            _clean(style)[:3], 3, '中',
-            '重跑 check：简洁问题密度从 %.1f／千行 降下来' % m.get('style_density', 0),
+            tr('同一个文件里既有 200 行的函数又有 10 个没用的 import，'
+               '谁接手都得先花半天读完才知道哪句在生效',
+               'A file holding both a 200-line function and ten unused imports '
+               'costs whoever takes over half a day just to learn which lines '
+               'actually run.'),
+            _clean(style)[:3], 3, tr('中', 'medium'),
+            tr('重跑 check：简洁问题密度从 %.1f／千行 降下来',
+               're-run check: style issues per 1k lines drops below %.1f')
+            % m.get('style_density', 0),
             's1', _sev(r)))
         return out
 
@@ -220,18 +238,29 @@ def _from_s1(r):
         top = groups[:3]
         names = '、'.join('`%s`' % e['text'].split('`')[1] for e in top if '`' in e['text'])
         out.append(_sug(
-            '合并 %d 组克隆函数，先从 %s 这三组下手'
+            tr('合并 %d 组克隆函数，先从 %s 这三组下手',
+               'Merge %d clone groups, starting with %s')
             % (m.get('clone_groups', len(groups)), names),
-            '同一个实现有多份，改一处另几处不会跟着变——这是后面所有分叉的源头',
-            _clean(top), 3, '中',
-            '重跑 check：重复率从 %.1f%% 降下来，克隆组数减少' % (m.get('dup_rate', 0) * 100),
+            tr('同一个实现有多份，改一处另几处不会跟着变——这是后面所有分叉的源头',
+               'One implementation lives in several places; fixing one leaves the '
+               'rest behind. This is where every later fork starts.'),
+            _clean(top), 3, tr('中', 'medium'),
+            tr('重跑 check：重复率从 %.1f%% 降下来，克隆组数减少',
+               're-run check: duplication drops below %.1f%% and clone groups shrink')
+            % (m.get('dup_rate', 0) * 100),
             's1', _sev(r)))
     elif coll:
         out.append(_sug(
-            '统一 %d 处同名不同义，先定一个名字只指一件事' % m.get('name_collisions', 0),
-            '同名不同义不会让测试变红，但会让人（和下一个 AI）读错',
-            _clean(coll)[:3], 2, '低',
-            '重跑 check：同名不同义从 %d 降到 0' % m.get('name_collisions', 0),
+            tr('统一 %d 处同名不同义，先定一个名字只指一件事',
+               'Settle the %d names that mean different things: one name, one thing')
+            % m.get('name_collisions', 0),
+            tr('同名不同义不会让测试变红，但会让人（和下一个 AI）读错',
+               'Names meaning different things never turn a test red, but they '
+               'make people — and the next AI — read the wrong thing.'),
+            _clean(coll)[:3], 2, tr('低', 'low'),
+            tr('重跑 check：同名不同义从 %d 降到 0',
+               're-run check: names meaning different things goes from %d to 0')
+            % m.get('name_collisions', 0),
             's1', _sev(r)))
     return out
 
@@ -242,18 +271,29 @@ def _from_s2(r):
     fat = [e for e in r.get('evidence') or [] if e.get('kind') == 'fat_file']
     if fat:
         out.append(_sug(
-            '拆开 %d 个超 1500 行的大文件，先拆最大的那个' % m.get('fat_files', 0),
-            '单文件几千行时，任何一次改动都只能靠记忆，改错的概率随行数上升',
-            _clean(fat)[:3], 2, '高',
-            '重跑 check：超 1500 行的文件数减少，总行数不应上升',
+            tr('拆开 %d 个超 1500 行的大文件，先拆最大的那个',
+               'Split the %d files over 1500 lines, biggest first')
+            % m.get('fat_files', 0),
+            tr('单文件几千行时，任何一次改动都只能靠记忆，改错的概率随行数上升',
+               'At a few thousand lines per file every change runs on memory '
+               'alone, and the odds of breaking something grow with the count.'),
+            _clean(fat)[:3], 2, tr('高', 'high'),
+            tr('重跑 check：超 1500 行的文件数减少，总行数不应上升',
+               're-run check: fewer files over 1500 lines, total lines must not grow'),
             's2', _sev(r)))
     if m.get('artifact_ratio', 0) > 0.9:
         out.append(_sug(
-            '清产物不是清代码：产物体积已占 %.0f%%，先处理数据与快照' % (m['artifact_ratio'] * 100),
-            '膨胀看起来是代码问题，其实九成是运行产物。先分清这两笔账再谈瘦身',
+            tr('清产物不是清代码：产物体积已占 %.0f%%，先处理数据与快照',
+               'Cleaning artifacts is not cleaning code: artifacts already take '
+               '%.0f%% of total size — deal with data and snapshots first')
+            % (m['artifact_ratio'] * 100),
+            tr('膨胀看起来是代码问题，其实九成是运行产物。先分清这两笔账再谈瘦身',
+               'Bloat looks like a code problem; nine times out of ten it is '
+               'runtime artifacts. Separate the two ledgers before talking slimming.'),
             [e for e in r.get('evidence') or [] if e.get('kind') == 'artifact_dominant'][:2],
-            1, '低',
-            '重跑 check：产物体积占比下降，代码行数不变',
+            1, tr('低', 'low'),
+            tr('重跑 check：产物体积占比下降，代码行数不变',
+               're-run check: artifact share drops, code lines unchanged'),
             's2', _sev(r)))
     return out
 
@@ -265,19 +305,30 @@ def _from_s3(r):
         orph = [e for e in r.get('evidence') or [] if e.get('kind') == 'orphan']
         missing = m.get('files', 0) - m.get('covered', 0)
         out.append(_sug(
-            '%d 个文件没有任何文档提到过，先给被引用最多的 10 个补一句' % missing,
-            '文档覆盖率 %.0f%%，低于 60%%：这些文件能跑，但没人能说清它该不该这么跑'
+            tr('%d 个文件没有任何文档提到过，先给被引用最多的 10 个补一句',
+               '%d files are not mentioned in any doc; add one line to the '
+               '10 most imported ones first')
+            % missing,
+            tr('文档覆盖率 %.0f%%，低于 60%%：这些文件能跑，但没人能说清它该不该这么跑',
+               'Doc coverage is %.0f%%, below 60%%: these files run, but nobody '
+               'can say whether they should run this way.')
             % (m.get('cover_rate', 0) * 100),
-            _clean(orph)[:3], 2, '低',
-            '重跑 check：文档覆盖率到 60% 以上',
+            _clean(orph)[:3], 2, tr('低', 'low'),
+            tr('重跑 check：文档覆盖率到 60% 以上',
+               're-run check: doc coverage above 60%'),
             's3', _sev(r)))
     if m.get('orphans', 0):
         orph = [e for e in r.get('evidence') or [] if e.get('kind') == 'orphan']
         out.append(_sug(
-            '处置 %d 个孤儿文件：要么接进入口，要么删' % m['orphans'],
-            '既不被人 import 也没有入口的文件，谁都不敢删，也没人知道该不该留',
-            _clean(orph)[:3], 2, '低',
-            '重跑 check：孤儿文件数下降，工程仍能跑',
+            tr('处置 %d 个孤儿文件：要么接进入口，要么删',
+               'Deal with the %d orphan files: wire them into an entry point, or delete them')
+            % m['orphans'],
+            tr('既不被人 import 也没有入口的文件，谁都不敢删，也没人知道该不该留',
+               'Nothing imports them and nothing enters through them: nobody '
+               'dares delete them, nobody knows whether they should stay.'),
+            _clean(orph)[:3], 2, tr('低', 'low'),
+            tr('重跑 check：孤儿文件数下降，工程仍能跑',
+               're-run check: fewer orphans and the project still runs'),
             's3', _sev(r)))
     return out
 
@@ -288,17 +339,28 @@ def _from_s5(r):
     sw = [e for e in r.get('evidence') or [] if e.get('kind') == 'swallow']
     if sw:
         out.append(_sug(
-            '把 %d 处「except 后直接 pass」改成至少记一行日志' % m.get('swallow_total', 0),
-            '异常被吞掉，出错了没有任何痕迹——这是 bug 满天飞却查不到的直接原因',
-            _clean(sw)[:4], 2, '低',
-            '重跑 check：静默吞异常从 %d 降下来' % m.get('swallow_total', 0),
+            tr('把 %d 处「except 后直接 pass」改成至少记一行日志',
+               'Turn the %d bare `except: pass` blocks into at least one log line each')
+            % m.get('swallow_total', 0),
+            tr('异常被吞掉，出错了没有任何痕迹——这是 bug 满天飞却查不到的直接原因',
+               'Swallowed exceptions leave no trace when things fail — the direct '
+               'reason bugs pile up with nothing to trace them by.'),
+            _clean(sw)[:4], 2, tr('低', 'low'),
+            tr('重跑 check：静默吞异常从 %d 降下来',
+               're-run check: swallowed exceptions drops below %d')
+            % m.get('swallow_total', 0),
             's5', _sev(r)))
     if m.get('stale', 0) or m.get('fake_close', 0):
         out.append(_sug(
-            '清掉 %d 张超期单与 %d 张假关单' % (m.get('stale', 0), m.get('fake_close', 0)),
-            '挂了没动的单和没跑回归就关的单，会让工单池失去可信度',
-            [], 1, '低',
-            '重跑 check：超期 0／假关 0',
+            tr('清掉 %d 张超期单与 %d 张假关单',
+               'Clear %d overdue tickets and %d closed without a run')
+            % (m.get('stale', 0), m.get('fake_close', 0)),
+            tr('挂了没动的单和没跑回归就关的单，会让工单池失去可信度',
+               'Tickets that sit still, and tickets closed without a regression '
+               'run, make the whole pool untrustworthy.'),
+            [], 1, tr('低', 'low'),
+            tr('重跑 check：超期 0／假关 0',
+               're-run check: 0 overdue, 0 closed without a run'),
             's5', _sev(r)))
     return out
 
@@ -386,15 +448,17 @@ def run(root, lines=None, goals=None):
 
 def _detail(s, root):
     """工单正文：为什么 + 验收 + 坐标。三样缺一条，接单的人就得回来问。"""
-    o = ['为什么：%s' % s['why'], '', '验收：%s' % s['accept'], '']
+    o = [tr('为什么：%s', 'why: %s') % s['why'], '',
+         tr('验收：%s', 'done when: %s') % s['accept'], '']
     coords = [e for e in (s.get('evidence') or []) if e.get('path')]
     if coords:
-        o.append('坐标：')
+        o.append(tr('坐标：', 'where:'))
         for e in coords[:6]:
             o.append('  - %s%s' % (e['path'],
                                    (':%d' % e['line']) if e.get('line') else ''))
         o.append('')
-    o.append('来源：%s 体检 · %s 线（杠杆 %s／成本 %s）'
+    o.append(tr('来源：%s 体检 · %s 线（杠杆 %s／成本 %s）',
+                'source: %s check · line %s (lever %s / cost %s)')
              % (root, s['line'], s['lever'], s['cost']))
     return '\n'.join(o)
 
@@ -434,10 +498,13 @@ def to_tickets(suggestions, root, by='check'):
             source='check:tune', code='tune-' + s['line'],
             refs=refs, detail=_detail(s, root_s),
             by=by, page=root_s, project=root_s,
-            origin={'kind': 'patrol', 'label': '体检 · 调优建议',
+            origin={'kind': 'patrol',
+                    'label': tr('体检 · 调优建议', 'check · tuning advice'),
                     'ref': 'check:%s' % root_s},
             block='review',
-            block_note='调优建议自动建单，人复核后改 ready 才算接下',
+            block_note=tr('调优建议自动建单，人复核后改 ready 才算接下',
+                          'filed automatically from a check; nothing is '
+                          'accepted until a human moves it to ready'),
         )
         # 验收命令预填：工单的 verify 字段本来就该在立单时写，
         # 让人接单时不用再想「怎么算修好了」。new() 已保存过一次，

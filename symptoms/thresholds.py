@@ -24,10 +24,24 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from lib.i18n import tr
+
 CONFIG_PATH = Path(__file__).resolve().parent.parent / 'config.json'
+
+# 档位名的英文。不放进 config 的 grade 里，是因为老的 config 只有两列，
+# 加第三列会让所有人手上的配置文件突然变成「格式不对」；查表则新旧都能跑，
+# 而且 config 里想改英文时，第三列仍然优先。
+GRADE_EN = {  # i18n: ok —— 中文档位名到英文的映射，反向查表用
+    '健康': 'healthy',
+    '尚可': 'fair',
+    '有病灶': 'showing symptoms',
+    '病重': 'badly off',
+    '在烂': 'falling apart',
+}
 
 DEFAULTS = {
     'weights': {'s1': 0.28, 's3': 0.28, 's2': 0.17, 's6': 0.17, 's5': 0.10},
+    # i18n: ok —— 档位中文名，英文查 GRADE_EN
     'grade': [[85, '健康'], [70, '尚可'], [55, '有病灶'], [40, '病重'], [0, '在烂']],
 
     # 打分曲线：target 是「到这个值就该给满分」，floor 是「到这个值就是 0 分」。
@@ -157,10 +171,13 @@ def weights():
 
 def grade_of(score):
     """总分 → 档位。分档表从配置来，改档不重启也能生效。"""
-    for th, label in sorted(cfg().get('grade') or [], key=lambda x: -x[0]):
+    for row in sorted(cfg().get('grade') or [], key=lambda x: -x[0]):
+        th, zh = row[0], row[1]
+        # 第三列是给英文留的：config 里写了就用，没写就查内建表。
+        en = row[2] if len(row) > 2 else GRADE_EN.get(zh)
         if score >= th:
-            return label
-    return '在烂'
+            return tr(zh, en)
+    return tr('在烂', GRADE_EN['在烂'])  # i18n: ok —— 查表兜底
 
 
 def apply(namespace, section, mapping):

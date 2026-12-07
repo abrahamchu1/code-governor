@@ -11,15 +11,22 @@
 
 不自带 JS，不引外部字体与图标：一份报告要能在断网的机器上双击打开，
 也要能在邮件里当附件发出去不被拦。
+
+语言跟着 `--lang` 走。表格里的每句话都过 `tr()`，跟终端同一套——
+报告是给别人看的，中英混排比全中文更难读。
 """
 from __future__ import annotations
 
 import html
 from datetime import datetime
 
-LINE_ZH = {'s1': '代码规范', 's2': '体积膨胀', 's3': '文档漂移',
+from lib.i18n import is_en, tr
+
+LINE_ZH = {  # i18n: ok —— 与 LINE_EN 成对，在 render 里按语言取's1': '代码规范', 's2': '体积膨胀', 's3': '文档漂移',
            's4': '调优建议', 's5': '缺陷与积压', 's6': '红线覆盖'}
-LINE_ASK = {
+LINE_EN = {'s1': 'Standards', 's2': 'Bloat', 's3': 'Drift',
+           's4': 'Tuning', 's5': 'Defects & backlog', 's6': 'Red line coverage'}
+LINE_ASK = {  # i18n: ok —— 与 LINE_ASK_EN 成对
     's1': '有没有重复造轮子、啰嗦、乱命名',
     's2': '工程是不是比它实际做的事大',
     's3': '文档和代码还对得上吗',
@@ -27,20 +34,31 @@ LINE_ASK = {
     's5': '已知的 bug 有没有人管',
     's6': '哪些文件被乱改会出事、有没有拦',
 }
-BAND = [(85, '健康', '#3B6D11', '#EAF3DE'), (70, '尚可', '#BA7517', '#FAEEDA'),
-        (55, '有病灶', '#BA7517', '#FAEEDA'), (40, '病重', '#A32D2D', '#FCEBEB'),
-        (0, '在烂', '#A32D2D', '#FCEBEB')]
+LINE_ASK_EN = {
+    's1': 'duplicated wheels, verbosity, names that say nothing',
+    's2': 'is the project bigger than the work it does',
+    's3': 'do the docs and the code still agree',
+    's4': 'what is still missing, and what to touch first',
+    's5': 'does anyone own the known bugs',
+    's6': 'which files break things if rewritten, and does anything block it',
+}
+# 档位：分数下限、中文名、前景色、背景色、英文名。
+BAND = [  # i18n: ok —— 每行第五列是英文名(85, '健康', '#3B6D11', '#EAF3DE', 'healthy'),
+        (70, '尚可', '#BA7517', '#FAEEDA', 'fair'),
+        (55, '有病灶', '#BA7517', '#FAEEDA', 'showing symptoms'),
+        (40, '病重', '#A32D2D', '#FCEBEB', 'badly off'),
+        (0, '在烂', '#A32D2D', '#FCEBEB', 'falling apart')]
 
 
 def band_of(score):
     # None 表示「这条线对当前仓库不成立」，不是 0 分。用 0 顶会把它染成红色
     # 「在烂」——3 个文件的小工具看到自己的红线一栏在烂，只会以为自己很糟。
     if score is None:
-        return '不适用', '#888780', '#F1EFE8'
-    for th, label, fg, bg in BAND:
+        return tr('不适用', 'not applicable'), '#888780', '#F1EFE8'
+    for th, zh, fg, bg, en in BAND:
         if score >= th:
-            return label, fg, bg
-    return '在烂', '#A32D2D', '#FCEBEB'
+            return tr(zh, en), fg, bg
+    return tr('在烂', 'falling apart'), '#A32D2D', '#FCEBEB'
 
 
 def _e(s):
@@ -93,8 +111,10 @@ def render(rep, tickets=None, extra_note=''):
             '<td style="padding:12px 10px;border-bottom:1px solid #F1EFE8;'
             'vertical-align:top;font-size:13px">%s%s</td>'
             '</tr>'
-            % (_e(sid.upper()), _e(LINE_ZH.get(sid, l.get('name', ''))),
-               _e(LINE_ASK.get(sid, '')), b_fg,
+            % (_e(sid.upper()),
+               _e(tr(LINE_ZH.get(sid, l.get('name', '')),
+                     LINE_EN.get(sid))),
+               _e(tr(LINE_ASK.get(sid, ''), LINE_ASK_EN.get(sid, ''))), b_fg,
                '—' if sc is None else _e(sc), b_fg, _e(b_label),
                _bar(sc), _e(l.get('summary', '')),
                ('<ul style="margin:8px 0 0 0;padding-left:18px;font-size:12px;'
@@ -102,19 +122,25 @@ def render(rep, tickets=None, extra_note=''):
 
     tk_html = ''
     if tickets:
-        tk_html = ('<h2 style="font-size:15px;margin:26px 0 8px 0">这次检出、等人点头的单</h2>'
-                   '<p style="color:#5F5E5A;font-size:13px;margin:0 0 8px 0">'
-                   '体检只负责说清「检测到了什么」，修不修是人点头的事。'
-                   '这些单都挂在「等复核」，不会自己动手。</p>'
-                   '<ul style="margin:0;padding-left:20px;font-size:13px">%s</ul>'
-                   % ''.join('<li style="margin:3px 0">%s</li>' % _e(t) for t in tickets))
+        tk_html = (
+            '<h2 style="font-size:15px;margin:26px 0 8px 0">%s</h2>'
+            '<p style="color:#5F5E5A;font-size:13px;margin:0 0 8px 0">%s</p>'
+            '<ul style="margin:0;padding-left:20px;font-size:13px">%s</ul>'
+            % (_e(tr('这次检出、等人点头的单',
+                     'found this time, waiting for a human to nod')),
+               _e(tr('体检只负责说清「检测到了什么」，修不修是人点头的事。'
+                     '这些单都挂在「等复核」，不会自己动手。',
+                     'A check only says what it detected; whether to fix it is '
+                     'the human\'s call. These tickets all sit in "awaiting '
+                     'review" and will not act on their own.')),
+               ''.join('<li style="margin:3px 0">%s</li>' % _e(t) for t in tickets)))
 
     note = ('<p style="color:#888780;font-size:12px;margin:0 0 14px 0">%s</p>'
             % _e(extra_note)) if extra_note else ''
 
     return '''<!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="utf-8">
-<title>体检报告 · %(root)s</title>
+<html lang="%(lang)s"><head><meta charset="utf-8">
+<title>%(title)s · %(root)s</title>
 <style>
 body{margin:0;padding:32px 24px;background:#FBFAF7;
      font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;color:#2C2C2A;}
@@ -130,18 +156,40 @@ table{border-collapse:collapse;width:100%%;}
 th{text-align:left;font-size:12px;color:#888780;font-weight:500;
    padding:0 10px 8px 10px;border-bottom:1px solid #E3E1D9;}
 </style></head><body><div class="wrap">
-<h1>体检报告 · %(root)s</h1>
-<p class="sub">%(at)s 生成　·　六条症状线，按分数从低到高排——先看最烂的那条，不看平均分</p>
+<h1>%(title)s · %(root)s</h1>
+<p class="sub">%(at)s %(generated)s</p>
 %(note)s
 <div class="total"><div class="n">%(total)s</div>
 <div class="t"><b style="color:%(fg)s;font-size:15px">%(label)s</b><br>
-总分是六条线的加权平均，一条塌了会被其余五条拉平；真正该看的是下面分数最低的那一行。</div></div>
-<table><thead><tr><th>症状</th><th>分</th><th></th><th>结论</th></tr></thead>
+%(totalnote)s</div></div>
+<table><thead><tr><th>%(th_line)s</th><th>%(th_score)s</th><th></th><th>%(th_verdict)s</th></tr></thead>
 <tbody>%(rows)s</tbody></table>
 %(tk)s
 <p style="color:#B4B2A9;font-size:11.5px;margin:28px 0 0 0">
-本报告由治理器体检生成，只读：不写基线、不改判据、不碰红线。</p>
+%(footer)s</p>
 </div></body></html>
-''' % {'root': _e(root), 'at': _e(at.replace('T', ' ')[:19]), 'note': note,
-       'total': '—' if total is None else _e(total), 'label': _e(label),
-       'fg': fg, 'bg': bg, 'rows': ''.join(rows), 'tk': tk_html}
+''' % {
+        'lang': 'en' if is_en() else 'zh-CN',
+        'title': _e(tr('体检报告', 'Health check report')),
+        'root': _e(root),
+        'at': _e(at.replace('T', ' ')[:19]),
+        'generated': _e(tr('生成　·　六条症状线，按分数从低到高排——先看最烂的那条，不看平均分',
+                           'generated · six symptom lines, lowest score first — '
+                           'read the worst line, not the average')),
+        'note': note,
+        'total': '—' if total is None else _e(total),
+        'label': _e(label),
+        'totalnote': _e(tr(
+            '总分是六条线的加权平均，一条塌了会被其余五条拉平；'
+            '真正该看的是下面分数最低的那一行。',
+            'The total is a weighted average of the six lines, so one collapsed '
+            'line gets averaged away by the other five. What matters is the '
+            'lowest row below.')),
+        'th_line': _e(tr('症状', 'line')),
+        'th_score': _e(tr('分', 'score')),
+        'th_verdict': _e(tr('结论', 'verdict')),
+        'footer': _e(tr(
+            '本报告由治理器体检生成，只读：不写基线、不改判据、不碰红线。',
+            'Generated by the code-governor health check. Read-only: no baselines '
+            'written, no criteria changed, no red lines touched.')),
+        'fg': fg, 'bg': bg, 'rows': ''.join(rows), 'tk': tk_html}

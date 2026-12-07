@@ -28,6 +28,8 @@ import json
 import sys
 from pathlib import Path
 
+from lib.i18n import is_en, tr
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from lib import common as C          # noqa: E402
@@ -36,21 +38,23 @@ from symptoms import thresholds as T  # noqa: E402
 
 # 趋势里值得比对的指标：太细的（各类命中的分项）不比，比了只会在报告里刷屏。
 # 第四列是方向：1 = 越大越好，-1 = 越小越好。
-TREND_KEYS = (
-    ('s1', 'clone_groups', '克隆组数', -1),
-    ('s1', 'name_collisions', '同名不同义', -1),
-    ('s1', 'style_issues', '简洁问题', -1),
-    ('s1', 'name_files', '命名问题文件', -1),
-    ('s2', 'code_lines', '代码行数', -1),
-    ('s2', 'fat_files', '超预算文件', -1),
-    ('s2', 'artifact_ratio', '产物占比', -1),
-    ('s3', 'cover_rate', '文档覆盖率', 1),
-    ('s3', 'orphans', '孤儿文件', -1),
-    ('s3', 'no_docstring', '缺说明函数', -1),
-    ('s3', 'stale_docs', '文档过期', -1),
-    ('s5', 'swallow_total', '静默吞异常', -1),
-    ('s5', 'todo_total', 'TODO 债务', -1),
-    ('s6', 'coverage_rate', '红线覆盖率', 1),
+# 第五列是英文名。表里带两种语言，是因为这张表的每一行都是「给人看的一句话」，
+# 拆成两张表维护，改指标时必然会漏掉一张——而漏掉的那张不会报错，只会少一行。
+TREND_KEYS = (  # i18n: ok —— 第四列中文、第五列英文，在 _diff 里按语言取
+    ('s1', 'clone_groups', '克隆组数', -1, 'clone groups'),
+    ('s1', 'name_collisions', '同名不同义', -1, 'names meaning different things'),
+    ('s1', 'style_issues', '简洁问题', -1, 'style issues'),
+    ('s1', 'name_files', '命名问题文件', -1, 'files with naming issues'),
+    ('s2', 'code_lines', '代码行数', -1, 'code lines'),
+    ('s2', 'fat_files', '超预算文件', -1, 'files over budget'),
+    ('s2', 'artifact_ratio', '产物占比', -1, 'artifact share'),
+    ('s3', 'cover_rate', '文档覆盖率', 1, 'doc coverage'),
+    ('s3', 'orphans', '孤儿文件', -1, 'orphan files'),
+    ('s3', 'no_docstring', '缺说明函数', -1, 'undocumented functions'),
+    ('s3', 'stale_docs', '文档过期', -1, 'stale docs'),
+    ('s5', 'swallow_total', '静默吞异常', -1, 'swallowed exceptions'),
+    ('s5', 'todo_total', 'TODO 债务', -1, 'TODO debt'),
+    ('s6', 'coverage_rate', '红线覆盖率', 1, 'red line coverage'),
 )
 
 HISTORY = C.STATE_DIR / 'check_history.jsonl'
@@ -146,7 +150,7 @@ def _diff(prev, cur):
     out = []
     prev_m = prev.get('m') or {}
     cur_m = cur.get('m') or {}
-    for sid, key, label, better in TREND_KEYS:
+    for sid, key, label, better, label_en in TREND_KEYS:
         k = '%s.%s' % (sid, key)
         a, b = prev_m.get(k), cur_m.get(k)
         if a is None or b is None or a == b:
@@ -158,7 +162,7 @@ def _diff(prev, cur):
             was, now = round(a, 3), round(b, 3)
         else:
             was, now = int(a), int(b)
-        out.append({'key': k, 'label': label, 'was': was, 'now': now,
+        out.append({'key': k, 'label': tr(label, label_en), 'was': was, 'now': now,
                     'delta': round(delta, 3),
                     'good': (delta * better) > 0})
     prev_l = prev.get('lines') if isinstance(prev.get('lines'), dict) else {}
@@ -167,7 +171,8 @@ def _diff(prev, cur):
         a, b = prev_l.get(sid), cur_l.get(sid)
         if a is None or b is None or a == b:
             continue
-        out.append({'key': '%s.score' % sid, 'label': '%s 得分' % sid.upper(),
+        out.append({'key': '%s.score' % sid,
+                    'label': tr('%s 得分', '%s score') % sid.upper(),
                     'was': a, 'now': b, 'delta': b - a, 'good': b > a})
     return out
 
@@ -181,8 +186,12 @@ def load_goals(root):
 
     目标文件长这样（人写，不是工具生成）：
         {"mission": "这个仓库三个月内要能交给别人接手",
+         "mission_en": "this repo must be handover-ready within three months",
          "scores": {"s1": 90, "s3": 95},
          "items": {"静默吞异常": 0, "docstring覆盖率": 95}}
+
+    `mission_en` 可选。写了，英文模式显示它；没写就显示 mission 原文——
+    使命是人的话，工具不替它翻，翻错了比不翻更难发现。
     """
     try:
         p = Path(root).resolve() / '.governor' / 'goals.json'
@@ -202,7 +211,8 @@ def run_all(root, with_suggest=True, record=True, goals=None):
         except Exception as e:                       # 一条线崩了不能拖垮整份报告
             sid = getattr(m, '__name__', '?').split('.')[-1][:2]
             results.append(S.result(sid, sid, '', 0,
-                                    '这条线跑挂了：%s' % str(e)[:120],
+                                    tr('这条线跑挂了：%s',
+                                       'this line crashed: %s') % str(e)[:120],
                                     metrics={'error': str(e)[:200]}))
 
     # 不适用的线（score is None）整条剔除，剩余权重归一化。
@@ -300,7 +310,7 @@ def run_changed(root, paths=None):
     py = [p for p in paths if str(p).lower().endswith('.py')]
     if not py:
         return {'paths': [], 'lines': [], 'score': 100, 'blocking': [],
-                'note': '没有改动的 .py'}
+                'note': tr('没有改动的 .py', 'no .py files changed')}
     r = s1_standard.run(root, paths=py)
     blocking = [e for e in (r.get('evidence') or [])
                 if e.get('kind') in BLOCKING_KINDS]
@@ -312,22 +322,27 @@ def render_changed(rep):
     """增量体检（只查改动文件）的终端输出。"""
     o = ['']
     if not rep.get('paths'):
-        o.append('  改动检查：%s' % (rep.get('note') or '没有改动的 .py'))
+        o.append(tr('  改动检查：%s', '  changed only: %s')
+                 % (rep.get('note') or tr('没有改动的 .py', 'no .py files changed')))
         o.append('')
         return '\n'.join(o)
     r = (rep.get('lines') or [{}])[0]
-    o.append('  改动检查：%d 个文件，规范分 %d' % (len(rep['paths']), r.get('score', 0)))
+    o.append(tr('  改动检查：%d 个文件，规范分 %d',
+                '  changed only: %d files, standard score %d')
+             % (len(rep['paths']), r.get('score', 0)))
     o.append('  ' + '-' * 76)
     for p in rep['paths'][:20]:
         o.append('    · %s' % p)
     if len(rep['paths']) > 20:
-        o.append('    · …还有 %d 个' % (len(rep['paths']) - 20))
+        o.append(tr('    · …还有 %d 个', '    · …and %d more')
+                 % (len(rep['paths']) - 20))
     for e in (r.get('evidence') or [])[:8]:
         o.append('  %s%s' % (e['text'][:50],
                              ('  ' + e['path']) if e.get('path') else ''))
     if rep.get('blocking'):
         o.append('')
-        o.append('  !! 这几处会扩散，提交前先处理：')
+        o.append(tr('  !! 这几处会扩散，提交前先处理：',
+                    '  !! these will spread — fix before committing:'))
         for e in rep['blocking'][:5]:
             o.append('     %s  %s' % (e['text'][:44], e.get('path') or ''))
     o.append('')
@@ -335,29 +350,40 @@ def render_changed(rep):
 
 
 def render(report):
-    """终端表格。宽度按 78 列，Windows 默认控制台不会折行。"""
+    """终端表格。宽度按 78 列，Windows 默认控制台不会折行。
+
+    列宽写死 10 是为了同时容下中文和英文：中文名 2 字占 4 列，英文 `Red lines`
+    占 9 列。用 `%-6s` 那种按字符数对齐的写法，换语言就整张表歪掉——中文 2 字
+    是 2 个字符 4 列宽，英文 9 字是 9 个字符 9 列宽，「同一列」根本不是同一宽度。
+    """
     o = []
     o.append('')
-    o.append('  体检 %s' % report['root'])
-    o.append('  总分 %d ／ 100 · %s' % (report['score'], report['grade']))
+    o.append(tr('  体检 %s', '  check %s') % report['root'])
+    o.append(tr('  总分 %d ／ 100 · %s', '  score %d / 100 · %s')
+             % (report['score'], report['grade']))
     prev = report.get('prev')
     if prev and prev.get('score') is not None:
         delta = report['score'] - prev['score']
-        o.append('  上次 %s：%d 分（%+d）' % (prev.get('at', '')[:16],
-                                            prev['score'], delta))
+        o.append(tr('  上次 %s：%d 分（%+d）', '  previous %s: %d (%+d)')
+                 % (prev.get('at', '')[:16], prev['score'], delta))
     elif prev:
         # 老记录只记了行数和文件数，没有总分。不装作有对比，也不拿 0 顶。
-        o.append('  上次 %s：当时没记总分，这次起开始记' % prev.get('at', '')[:16])
+        o.append(tr('  上次 %s：当时没记总分，这次起开始记',
+                    '  previous %s: no total recorded then; recording from now on')
+                 % prev.get('at', '')[:16])
     o.append('')
-    o.append('  %-4s %-6s %5s  %s' % ('', '症状', '得分', '结论'))
+    nw = _name_width()
+    o.append('  %-4s %-*s %5s  %s'
+             % ('', nw, tr('症状', 'line'), tr('得分', 'score'),
+                tr('结论', 'verdict')))
     o.append('  ' + '-' * 76)
     # 不适用的排最后：它没有分数，混在低分堆里会被当成「最差的一条」。
     for r in sorted(report['lines'],
                     key=lambda x: (x['score'] is None, x['score'] or 0)):
-        o.append('  %-4s %-6s %5s  %s'
-                 % (r['id'].upper(), r['name'],
+        o.append('  %-4s %-*s %5s  %s'
+                 % (r['id'].upper(), nw, r['name'],
                     '—' if r['score'] is None else r['score'],
-                    _wrap(r['summary'], 54)))
+                    _wrap(r['summary'], 52)))
         for e in (r.get('evidence') or [])[:3]:
             o.append('       · %s%s' % (_wrap(e['text'], 56),
                                         ('  ' + e['path']) if e.get('path') else ''))
@@ -365,15 +391,16 @@ def render(report):
     ch = report.get('changes') or []
     if ch:
         o.append('')
-        o.append('  比上次')
+        o.append(tr('  比上次', '  since last run'))
         o.append('  ' + '-' * 76)
         for c in ch:
-            mark = '改善' if c['good'] else '变差'
+            mark = tr('改善', 'better') if c['good'] else tr('变差', 'worse')
             o.append('  %-14s %s → %s（%+g）  %s'
                      % (c['label'], c['was'], c['now'], c['delta'], mark))
     elif prev:
         o.append('')
-        o.append('  比上次：没有可比的指标变化。')
+        o.append(tr('  比上次：没有可比的指标变化。',
+                    '  since last run: nothing comparable changed.'))
 
     tune = report.get('tune') or {}
 
@@ -382,33 +409,47 @@ def render(report):
     gv = tune.get('goal_view')
     if gv and gv.get('lines'):
         o.append('')
-        o.append('  目标：%s' % (gv.get('mission') or '（没写 mission）'))
+        o.append(tr('  目标：%s', '  goals: %s')
+                 % (gv.get('mission') or tr('（没写 mission）', '(no mission written)')))
         o.append('  ' + '-' * 76)
         for r in gv['lines']:
             if r['now'] is None:
-                now, tail = '—', '不适用'
+                now, tail = '—', tr('不适用', 'n/a')
             else:
                 now = '%g' % r['now']
-                tail = '达标' if r['hit'] else '还差 %g' % r['gap']
-            o.append('  %-3s %-4s 现在 %-4s 目标 %-4s %s'
-                     % (r['line'].upper(), r['name'], now, '%g' % r['target'], tail))
-        o.append('  %d／%d 达标' % (gv['hit'], gv['total']))
+                tail = (tr('达标', 'met') if r['hit']
+                        else tr('还差 %g', '%g to go') % r['gap'])
+            o.append('  %-3s %-*s %-4s %-5s %-5s %s'
+                     % (r['line'].upper(), nw, r['name'], tr('现在', 'now'), now,
+                        tr('目标', 'goal'), tail))
+        o.append(tr('  %d／%d 达标', '  %d of %d met')
+                 % (gv['hit'], gv['total']))
 
     sugs = tune.get('suggestions') or []
     if sugs:
         o.append('')
-        o.append('  先做这三件')
+        o.append(tr('  先做这三件', '  do these three first'))
         o.append('  ' + '-' * 76)
         for i, s in enumerate(sugs, 1):
             o.append('  %d. %s' % (i, _wrap(s['action'], 70)))
-            o.append('     为什么：%s' % _wrap(s['why'], 66))
-            o.append('     验收：%s' % _wrap(s['accept'], 66))
+            o.append(tr('     为什么：%s', '     why: %s') % _wrap(s['why'], 64))
+            o.append(tr('     验收：%s', '     done when: %s') % _wrap(s['accept'], 60))
             for e in s['evidence'][:2]:
                 if e.get('path'):
-                    o.append('     坐标：%s%s' % (e['path'],
-                                                (':%d' % e['line']) if e.get('line') else ''))
+                    o.append(tr('     坐标：%s%s', '     where: %s%s')
+                             % (e['path'],
+                                (':%d' % e['line']) if e.get('line') else ''))
     o.append('')
     return '\n'.join(o)
+
+
+def _name_width():
+    """线名列宽。中文名 2 字占 4 列，英文最长 `Red lines` 占 9 列。
+
+    写死 6 的话英文会顶歪整张表，写死 10 的话中文中间空一大块。
+    不是审美问题：列错位时人读的是「S6 红线 67」，串行会读成「红线 67 S1」。
+    """
+    return 10 if is_en() else 6
 
 
 def _wrap(s, width):

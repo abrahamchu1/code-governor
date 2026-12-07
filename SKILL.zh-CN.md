@@ -28,6 +28,10 @@ description: 用治理器给 AI 改过的代码做体检与留痕。当你要改
 
 ## 命令速查（参数是真的，别自己编）
 
+`--lang en` 写在命令哪一段都认，它作用于整次运行，包括 `--help` 和 HTML 报告。
+`ticket`、`gate`、`--to-ticket` 的单正文在 `--lang en` 下仍是中文；用户问起就照实说，
+不要讲成「全英文」。
+
 ```bash
 python gov.py check [路径]              # 六线体检，路径默认当前目录
 python gov.py check . --json            # 完整数据，你要解析就用这个

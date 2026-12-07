@@ -203,6 +203,44 @@ criterion doesn't apply here" (`criteria_notes`); whether it changes is a human 
 Between proposal and execution there is a person, and that isn't an efficiency loss —
 it's the reason this tool exists.
 
+## 7. Why `tr(zh, en)` and not a key table
+
+Every output string takes two arguments: `tr('中文', 'English')`. Not
+`t('s1.summary')` with a table elsewhere.
+
+Key tables drift. You change a Chinese sentence, forget the key, and the English
+stays on the old wording — two outputs that no longer say the same thing, and
+nobody compares them because each one reads fine on its own. Dual arguments put
+both languages on the same line: to change one you have to look at the other.
+It cannot drift, because it is in front of you.
+
+The cost is real: one extra argument at every output point, roughly 250 of them.
+That cost is deliberate. Translation isn't a one-time task you finish and walk
+away from; it's an obligation that comes back every time someone edits a sentence.
+The cost has to land at the moment of editing, not somewhere else.
+
+Three consequences worth knowing:
+
+**Missing English falls back to Chinese, it doesn't raise.** A half-Chinese line
+beats a crash — but `tools/i18n_audit.py` reports every string that lacks a
+translation, so the fallback never quietly becomes the default.
+
+**The gate is dynamic, not static.** The audit actually runs `--lang en` over a
+list of commands and fails if any Chinese appears in stdout or stderr. It measures
+what an English user sees, not how many lines were changed — the second number is
+self-congratulation, the first is a fact. The static AST pass exists too, but only
+to locate misses in branches the dynamic run never reaches.
+
+**The covered commands are listed explicitly.** `ticket`, `gate` and the detail
+body of `--to-ticket` still print Chinese under `--lang en`. They are not in the
+audit's command list, so the audit does not pretend they are clean. A checker that
+reports "all good" while half the surface is untranslated is worse than no checker.
+
+Data tables (line names, grades, trend labels) hold both languages in one row
+rather than two parallel dicts. Two dicts get out of sync the first time someone
+adds a metric and forgets the second file — and the failure is silent, a missing
+row rather than an error.
+
 ## Appendix: module index
 
 One line per code file. Read this table before changing code; it saves re-deriving.
@@ -218,6 +256,7 @@ One line per code file. Read this table before changing code; it saves re-derivi
 | `lib/secrets.py` | Credential scanning and sensitive-asset detection. The criterion for `gate --action send`, extracted from the inspection officer because a gate must not depend on the whole inspection framework |
 | `lib/intake.py` | Intake: turns inspection and conversation findings into tickets — dedupe, similarity, fingerprinting |
 | `lib/check_report.py` | Standalone HTML report. Single file, no external requests, opens offline |
+| `lib/i18n.py` | Output language. `tr(zh, en)` dual-argument plus `--lang` / `GOV_LANG`. No key table, on purpose (section 7) |
 | `lib/tune_plan.py` | Tuning session. `brief` assembles the work order (goals / state / gaps / trend / rejection memory / boundaries / delivery format); `apply` validates the model's decisions and files tickets |
 
 ### The six lines
@@ -241,6 +280,7 @@ One line per code file. Read this table before changing code; it saves re-derivi
 | File | What it does |
 |---|---|
 | `officers/align/source_audit.py` | Python source parser: per-function fingerprints, import graph, clone detection. The standard line reuses it so the criteria stay consistent |
+| `tools/i18n_audit.py` | i18n audit: runs the CLI with `--lang en` and fails on any Chinese left in output. The static AST pass only locates misses |
 
 ## Why two files for AI
 

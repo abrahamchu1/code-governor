@@ -22,25 +22,36 @@ explaining it away convincingly.
 
 ```
   check D:/my-project
-  score 74 / 100 · fair
+  score 31 / 100 · falling apart
 
-       symptom     score  finding
-  ------------------------------------------------------------------------
-  S1   standard     65  156 files / 829 functions: 2 unused imports (5 total)
-  S2   bloat       100  largest file 312 lines, none over 800
-  S3   drift        88  docs mention 150 files (96% coverage); 3 changed without docs
-  S5   defects      92  0 TODO / 0 swallowed exceptions
-  S6   red lines    25  no red-line list: all 156 .py files are freely rewritable
+       line       score  verdict
+  ----------------------------------------------------------------------------
+  S1   Standard       0  6 source files (py 6 / js·ts 0), 9 functions: 2 clo…
+       · `load` is implemented 3 times identically (5 lines)  app.py
+       · `save` is implemented 2 times identically (4 lines)  utils.py
+       · whole file is byte-identical, copied 2 times  utils.py
+  S5   Defects        0  3 TODO/FIXME/HACK markers (21.9 per 1k lines, oldest…
+       · FIXME · the path separator is wrong on Windows (0 days)  config.py
+       · HACK · skips validation, only for the test environment …  config.py
+       · TODO · hardcoded for now, should read the env var later…  config.py
+  S3   Drift         30  6 source files (py 6 / js·ts 0), 1 mentioned in doc…
+       · public function `process` has no sentence saying what it…  app.py
+  S2   Bloat        100  6 source files (py 6 / js·ts 0), 137 lines; 1 featu…
+  S6   Red lines      —  this project has only 6 .py files — too small for o…
 
   do these three first
-  ------------------------------------------------------------------------
-  1. Rename 43 files: 87 placeholder names (tmp/data/val) first
-     at lib/docs_page.py:96
+  ----------------------------------------------------------------------------
+  1. Turn the 2 bare `except: pass` blocks into at least one log line each
+     why: Swallowed exceptions leave no trace when things fail — the dire…
+     done when: re-run check: swallowed exceptions drops below 2
+     where: config.py:13
+     where: config.py:21
 ```
 
-<sub>Output translated above for readability. The CLI prints Chinese today —
-`--lang en` is the top item on the roadmap. Codes (S1–S6), JSON keys and file
-paths are already language-neutral.</sub>
+<sub>Real output, unedited, wrapped at 78 columns — reproduce it with
+`python tools/demo.py --en`. That script generates a deliberately rotten
+7-file project, so you can see what this catches before pointing it at your own
+code. It clears its own history first: the demo has to be repeatable.</sub>
 
 ---
 
@@ -87,39 +98,41 @@ Want a report you can send someone:
 
 ```bash
 python gov.py check /path/to/your/project --html
-# → reports/体检-<project>.html   single file, no external requests, opens offline
+# → reports/check-<project>.html   single file, no external requests, opens offline
 ```
+
+### Language
+
+Output is Chinese by default. `--lang en` switches the whole run — table, verdicts,
+evidence sentences, HTML report and `--help`:
+
+```bash
+python gov.py check . --lang en
+export GOV_LANG=en          # or set it once; CI does this
+```
+
+`--lang` works anywhere on the line, before or after the subcommand, because
+nobody writes `gov.py --lang en check`.
+
+Not translated yet, and not pretending to be: `ticket`, `gate`, and the detail
+body of `--to-ticket`. Those print Chinese even under `--lang en`. `tools/i18n_audit.py`
+runs in CI and fails the build if Chinese leaks back into the commands that *are*
+translated — a half-translated output is worse than an all-Chinese one, so the
+list of covered commands is explicit rather than optimistic.
 
 ## See it work
 
 Don't trust a screenshot — generate the mess and check it.
 
 ```bash
-python tools/demo.py
+python tools/demo.py --en      # or without --en for Chinese
 ```
 
-That writes a deliberately bad 7-file project into `tmp/messy/` and checks it:
-
-```
-  score 31 / 100 · rotting
-
-       symptom    score  finding
-  ---------------------------------------------------------------
-  S1  standard      0   6 files / 9 functions: 2 clone groups (duplication …)
-      · `load` has 3 byte-identical implementations (5 lines)   app.py
-      · the entire file is byte-identical, duplicated 2×        utils.py
-  S5  defects       0   3 TODO/FIXME/HACK (21.9 per 1k lines, oldest 0 days)
-  S3  drift        30   docs mention 1 of 6 files (17% coverage)
-  S2  bloat       100   6 files / 137 lines, 1 feature
-  S6  red lines     —   only 6 .py files: too small for this line to apply
-
-  do these three first
-  ---------------------------------------------------------------
-  1. Replace the 2 "except: pass" with at least a log line
-     why: the error vanishes — when it breaks, nothing is left behind
-     accept: re-run check; swallowed exceptions drops from 2
-     at config.py:13
-```
+That writes a deliberately bad 7-file project into `tmp/messy/` and checks it —
+the output at the top of this page is exactly what you get. Inside: a
+byte-identical copy of `utils.py`, a `load()` that means three different things,
+a six-level nested `process()`, two swallowed exceptions, three TODOs, five
+empty names.
 
 Look at the S6 row: `—`, not 25. A six-file project has no "change one thing,
 break a dozen", so the line doesn't apply and doesn't score. That distinction is
@@ -331,10 +344,12 @@ thirty, when you can see which standards were quietly moved.
 gov.py              CLI entry point, all nine subcommands
 lib/                foundation: paths and IO, credential scanning, ticket state machine,
                     gate, aggregation
+lib/i18n.py         output language: tr(zh, en) dual-argument, no key table (see DESIGN)
 symptoms/           six symptom lines, one file each, no cross-dependencies
 officers/align/     source parser (reused by S1: import graph, clone detection,
                     same-name-different-meaning)
 tools/demo.py       generates the deliberately messy sample; writes into tmp/, not tracked
+tools/i18n_audit.py fails the build if Chinese leaks into commands that claim to be English
 tests/              test suite; run it after changes
 SKILL.md            operating manual for AI agents (full)
 AGENTS.md           same, short version, auto-loaded by coding agents
@@ -364,9 +379,11 @@ python gov.py ticket list                 # ticket board
 python gov.py gate --action edit -p path  # in-flight gate: may this file change
 python gov.py gate --action send -p file  # before sending: credential scan, refuse on hit
 python -m unittest discover -s tests      # tests
+python tools/i18n_audit.py                # is --lang en really English everywhere
 ```
 
-Every subcommand has `--help`; `python gov.py --help` lists them all.
+Every subcommand has `--help`; `python gov.py --help` lists them all. Add `--lang en`
+anywhere on the line to get English output.
 
 ## For AI agents
 

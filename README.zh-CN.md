@@ -75,8 +75,25 @@ python gov.py check /path/to/your/project
 
 ```bash
 python gov.py check /path/to/your/project --html
-# → reports/体检-<工程名>.html　单文件、无外链、断网能开
+# → reports/check-<工程名>.html（英文模式）／体检-<工程名>.html（中文）
+#   单文件、无外链、断网能开
 ```
+
+### 语言
+
+默认中文。`--lang en` 换整份输出——表格、结论、证据句、HTML 报告、`--help` 全换：
+
+```bash
+python gov.py check . --lang en
+export GOV_LANG=en          # 或者设一次环境变量，CI 就是这么固定的
+```
+
+`--lang` 写在命令哪一段都认，子命令前面后面都行——没人会写 `gov.py --lang en check`。
+
+还没翻、也不假装翻了的：`ticket`、`gate`、`--to-ticket` 建出的单正文。这几个在
+`--lang en` 下仍是中文。`tools/i18n_audit.py` 在 CI 里跑，已经翻过的那几条命令一旦
+漏出中文就构建失败——半句中文混在英文报告里比全中文更难读，所以「翻了哪些」是
+一张写明的清单，不是一句乐观的话。
 
 ## 十秒看见它抓什么
 
@@ -89,22 +106,34 @@ python tools/demo.py
 它会在 `tmp/messy/` 里写一个故意写烂的 7 文件工程，然后体检：
 
 ```
-  总分 31 ／ 100 · 在烂
+  check D:/my-project
+  score 31 / 100 · falling apart
 
-       症状        得分  结论
+       line       score  verdict
   ----------------------------------------------------------------------------
-  S1   规范         0  6 个源文件／9 个函数：克隆 2 组（重复率 …）
-       · `load` 有 3 份逐字相同的实现（5 行）  app.py
-       · 整个文件逐字节相同，复制了 2 份  utils.py
-  S5   缺陷         0  3 处 TODO/FIXME/HACK（密度 21.9／千行）
-  S3   漂移        30  文档提到过 1 个（覆盖 17%）
-  S2   膨胀       100  6 个源文件／137 行，功能点 1 个
-  S6   红线         —  这个项目只有 6 个 .py，还谈不上「改一处波及一片」
+  S1   Standard       0  6 source files (py 6 / js·ts 0), 9 functions: 2 clo…
+       · `load` is implemented 3 times identically (5 lines)  app.py
+       · `save` is implemented 2 times identically (4 lines)  utils.py
+       · whole file is byte-identical, copied 2 times  utils.py
+  S5   Defects        0  3 TODO/FIXME/HACK markers (21.9 per 1k lines, oldest…
+       · FIXME · the path separator is wrong on Windows (0 days)  config.py
+       · HACK · skips validation, only for the test environment …  config.py
+       · TODO · hardcoded for now, should read the env var later…  config.py
+  S3   Drift         30  6 source files (py 6 / js·ts 0), 1 mentioned in doc…
+       · public function `process` has no sentence saying what it…  app.py
+  S2   Bloat        100  6 source files (py 6 / js·ts 0), 137 lines; 1 featu…
+  S6   Red lines      —  this project has only 6 .py files — too small for o…
 
-  先做这三件
-  1. 把 2 处「except 后直接 pass」改成至少记一行日志
-     坐标：config.py:13
+  do these three first
+  ----------------------------------------------------------------------------
+  1. Turn the 2 bare `except: pass` blocks into at least one log line each
+     why: Swallowed exceptions leave no trace when things fail — the dire…
+     done when: re-run check: swallowed exceptions drops below 2
+     where: config.py:13
+     where: config.py:21
 ```
+
+上面是 `python tools/demo.py --en` 的真实输出，未删改。去掉 `--en` 就是中文版。
 
 注意 S6 那一行是「—」，不是 25。六个文件的项目谈不上「改一处波及一片」，这条线对它
 不成立，所以不打分——给 25 等于说「你做得很差」，给 100 等于说「你做得很好」，两句都是假的。
@@ -282,6 +311,7 @@ lib/                底座：路径与读写、凭据扫描、工单状态机、
 symptoms/           六条症状线，一条一个文件，互不依赖
 officers/align/     源码解析器（S1 复用：import 图、克隆检测、同名不同义）
 tools/demo.py       生成上面那个故意写烂的示例工程；写进 tmp/，不进版本库
+tools/i18n_audit.py 英文模式跑一遍，看还有没有中文漏出来；漏了就构建失败
 tests/              测试套件，改完先跑这个
 SKILL.md            给 AI 用的操作手册（英文原版；中文副本 SKILL.zh-CN.md）
 AGENTS.md           同上，自动加载的短版入口（中文副本 AGENTS.zh-CN.md）

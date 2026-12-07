@@ -30,6 +30,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from lib import common as C          # noqa: E402
+from lib.i18n import tr              # noqa: E402
 from symptoms import common as S     # noqa: E402
 from symptoms import thresholds as T  # noqa: E402
 
@@ -142,7 +143,7 @@ def _scan(root, paths=None):
                 continue
             items.append({'abs': ap, 'r': str(p).replace('\\', '/')})
     if SA is None:
-        return [], partial, '对齐官解析器不可用：%s' % _IMPORT_ERR
+        return [], partial, tr('对齐官解析器不可用：%s', 'source parser unavailable: %s') % _IMPORT_ERR
     return _parse(items), partial, ''
 
 
@@ -350,7 +351,8 @@ def _style_and_names(txt, rel):
     # ---- 未使用 import（整文件级）
     if not rel.endswith('__init__.py'):
         for name, ln in _unused_imports(tree, txt):
-            push('c_unused_import', ln, 'import 了 `%s`，全文件再没出现过' % name, 1.2)
+            push('c_unused_import', ln, tr('import 了 `%s`，全文件再没出现过',
+                        'imports `%s`, never used again') % name, 1.2)
 
     # ---- 超长行（跳过纯注释行与含 URL 的行：注释长是因为话说得多，不是代码绕）
     long_lines = []
@@ -363,7 +365,8 @@ def _style_and_names(txt, rel):
         long_lines.append(i)
     if len(long_lines) >= MIN_LONG_LINES:
         push('c_long_line', long_lines[0],
-             '%d 行超过 %d 字符，最长一行 %d 字符'
+             tr('%d 行超过 %d 字符，最长一行 %d 字符',
+             '%d lines over %d chars, longest %d')
              % (len(long_lines), LONG_LINE,
                 max(len(l) for l in txt.splitlines() if len(l) > LONG_LINE)), 1.0)
 
@@ -382,35 +385,39 @@ def _style_and_names(txt, rel):
                 # B 简洁
                 if nlines >= LONG_FUNC:
                     push('c_long_func', node.lineno,
-                         '`%s` 一个函数 %d 行' % (name, nlines), 1.4, mag=nlines)
+                         tr('`%s` 一个函数 %d 行', '`%s` is %d lines long') % (name, nlines), 1.4, mag=nlines)
                 if nargs >= MANY_ARGS:
                     push('c_many_args', node.lineno,
-                         '`%s` 有 %d 个参数，调用时只能靠数位置' % (name, nargs),
+                         tr('`%s` 有 %d 个参数，调用时只能靠数位置',
+                          '`%s` takes %d args; callers must count positions') % (name, nargs),
                          1.1, mag=nargs)
                 depth = _nest_depth(node)
                 if depth >= DEEP_NEST:
                     push('c_deep_nest', node.lineno,
-                         '`%s` 里套了 %d 层 if/for/try，条件没法在脑子里展开'
+                         tr('`%s` 里套了 %d 层 if/for/try，条件没法在脑子里展开',
+                          '`%s` nests if/for/try %d deep; the conditions stop fitting in your head')
                          % (name, depth), 1.3, mag=depth)
                 rb = _redundant_returns(node)
                 if rb:
                     push('c_redundant_ret', node.lineno,
-                         '`%s` 有 %d 处 `if x: return True` 后接 `return False`'
+                         tr('`%s` 有 %d 处 `if x: return True` 后接 `return False`',
+                          '`%s` has %d spots where `if x: return True` is followed by `return False`')
                          % (name, rb), 1.0)
                 if len(node.body) == 1 and isinstance(
                         node.body[0], (ast.Pass, ast.Expr)) and (
                         isinstance(node.body[0], ast.Pass)
                         or isinstance(getattr(node.body[0], 'value', None), ast.Constant)):
                     push('c_stub', node.lineno,
-                         '`%s` 函数体是空的（只有 pass 或 ...）' % name, 1.0)
+                         tr('`%s` 函数体是空的（只有 pass 或 ...）',
+                          '`%s` has an empty body (just pass or ...)') % name, 1.0)
 
                 # C 命名
                 if not RE_SNAKE.match(name) and name not in FRAMEWORK_NAMES:
                     push('n_func_case', node.lineno,
-                         '函数名 `%s` 不是 snake_case' % name, 1.0)
+                         tr('函数名 `%s` 不是 snake_case', 'function `%s` is not snake_case') % name, 1.0)
                 if name.lower() in MEANINGLESS:
                     push('n_meaningless', node.lineno,
-                         '函数名 `%s` 看不出它做什么' % name, 1.5)
+                         tr('函数名 `%s` 看不出它做什么', 'function `%s` does not say what it does') % name, 1.5)
 
             # 参数名
             all_args = list(args.posonlyargs) + list(args.args) + list(args.kwonlyargs)
@@ -420,7 +427,7 @@ def _style_and_names(txt, rel):
                     continue
                 if an.lower() in MEANINGLESS:
                     push('n_meaningless', a.lineno,
-                         '参数名 `%s` 看不出它是什么' % an, 1.2)
+                         tr('参数名 `%s` 看不出它是什么', 'argument `%s` does not say what it is') % an, 1.2)
 
 
         # ---- 类
@@ -428,7 +435,7 @@ def _style_and_names(txt, rel):
             idents += 1
             if not RE_PASCAL.match(node.name):
                 push('n_class_case', node.lineno,
-                     '类名 `%s` 不是 PascalCase' % node.name, 1.0)
+                     tr('类名 `%s` 不是 PascalCase', 'class `%s` is not PascalCase') % node.name, 1.0)
 
         # ---- 变量赋值目标
         elif isinstance(node, ast.Assign):
@@ -439,7 +446,7 @@ def _style_and_names(txt, rel):
                     idents += 1
                     if sub.id.lower() in MEANINGLESS:
                         push('n_meaningless', getattr(sub, 'lineno', node.lineno),
-                             '变量名 `%s` 看不出它是什么' % sub.id, 1.0)
+                             tr('变量名 `%s` 看不出它是什么', 'variable `%s` does not say what it is') % sub.id, 1.0)
 
 
     return style, naming, idents
@@ -451,8 +458,10 @@ def run(root, paths=None):
     _apply_cfg()
     scanned, partial, err = _scan(root, paths)
     if err:
-        return S.result('s1', '规范', '重复、啰嗦、乱命名，三样都算', 0,
-                        '无法扫描：%s' % err, metrics={'error': err})
+        return S.result('s1', tr('规范', 'Standard'),
+        tr('重复、啰嗦、乱命名，三样都算',
+           'duplication, verbosity, bad names — all three count'), 0,
+                        tr('无法扫描：%s', 'cannot scan: %s') % err, metrics={'error': err})
 
     files = len(scanned)
 
@@ -475,8 +484,11 @@ def run(root, paths=None):
                     continue
     # 只有 TS、没有一行 Python 的项目也得体检：files 为 0 不代表没代码。
     if not files and not js_items:
-        return S.result('s1', '规范', '重复、啰嗦、乱命名，三样都算', 100,
-                        '没有可解析的源码（.py/.js/.ts），本项不判', metrics={'files': 0})
+        return S.result('s1', tr('规范', 'Standard'),
+        tr('重复、啰嗦、乱命名，三样都算',
+           'duplication, verbosity, bad names — all three count'), 100,
+                        tr('没有可解析的源码（.py/.js/.ts），本项不判',
+                        'no parseable source (.py/.js/.ts); not scored'), metrics={'files': 0})
 
     # 增量模式（pre-commit）要拿全仓当基线：只在改动文件之间比，抄存量永远抓不到。
     base = None
@@ -542,17 +554,21 @@ def run(root, paths=None):
 
     ev = []
     for g in clone_groups[:5]:
-        ev.append(S.ev('`%s` 有 %d 份逐字相同的实现（%d 行）'
+        ev.append(S.ev(tr('`%s` 有 %d 份逐字相同的实现（%d 行）',
+                          '`%s` is implemented %d times identically (%d lines)')
                        % (g['name'], g['count'], g['lines']),
                        path=g['files'][0], kind='clone', weight=g['count']))
     for x in d['shadow'][:2]:
-        ev.append(S.ev('整个文件逐字节相同，复制了 %d 份' % x['count'],
+        ev.append(S.ev(tr('整个文件逐字节相同，复制了 %d 份',
+                          'whole file is byte-identical, copied %d times') % x['count'],
                        path=x['files'][0], kind='shadow', weight=x['count']))
     for x in d['same_code'][:2]:
-        ev.append(S.ev('两个文件共享 %d 个逐字相同的函数（同源异名）' % x['shared'],
+        ev.append(S.ev(tr('两个文件共享 %d 个逐字相同的函数（同源异名）',
+                          'two files share %d byte-identical functions (same code, different names)') % x['shared'],
                        path=x['a'], kind='same_code', weight=x['shared']))
     for x in d['collisions'][:3]:
-        ev.append(S.ev('`%s` 有 %d 种不同实现，读代码的人会当成同一个东西'
+        ev.append(S.ev(tr('`%s` 有 %d 种不同实现，读代码的人会当成同一个东西',
+                          '`%s` has %d different implementations; readers will assume they are one thing')
                        % (x['name'], x['variants']),
                        path=x['files'][0], kind='collision', weight=x['variants']))
     # 简洁：按 kind 各取最重的一条，避免同一个 kind 刷满证据区
@@ -561,7 +577,7 @@ def run(root, paths=None):
         best = [x for x in style if x['kind'] == kind]
         if best:
             b = max(best, key=lambda x: (x['weight'], x.get('mag') or 0))
-            ev.append(S.ev('%s（同类共 %d 处）' % (b['text'], len(best)),
+            ev.append(S.ev(tr('%s（同类共 %d 处）', '%s (%d more of the same kind)') % (b['text'], len(best)),
                            path=b['path'], line=b['line'], kind=b['kind'],
                            weight=b['weight']))
     # 命名：同类合并成一条，坐标取第一个
@@ -573,20 +589,27 @@ def run(root, paths=None):
         if not g:
             continue
         b = g[0]
-        ev.append(S.ev('%s（同类共 %d 处）' % (b['text'], len(g)),
+        ev.append(S.ev(tr('%s（同类共 %d 处）', '%s (%d more of the same kind)') % (b['text'], len(g)),
                        path=b['path'], line=b['line'], kind=kind,
                        weight=min(len(g), 20)))
 
-    summary = ('%d 个源文件（py %d／js·ts %d）／%d 个函数：克隆 %d 组（重复率 %.0f%%）、'
-               '同名不同义 %d 处；简洁问题 %d 处（%.1f／千行）；'
-               '命名问题 %d 处，涉及 %d 个文件（%.0f%%）'
-               % (files, len(scanned), len(js_items), func_total, len(clone_groups),
-                  dup_rate * 100, len(d['collisions']),
-                  len(style), style_density, len(naming), name_files,
-                  name_density * 100))
+    summary = tr(
+        '%d 个源文件（py %d／js·ts %d）／%d 个函数：克隆 %d 组（重复率 %.0f%%）、'
+        '同名不同义 %d 处；简洁问题 %d 处（%.1f／千行）；'
+        '命名问题 %d 处，涉及 %d 个文件（%.0f%%）',
+        '%d source files (py %d / js·ts %d), %d functions: '
+        '%d clone groups (%.0f%% duplicated), %d names meaning different things; '
+        '%d style issues (%.1f per 1k lines); '
+        '%d naming issues across %d files (%.0f%%)'
+    ) % (files, len(scanned), len(js_items), func_total, len(clone_groups),
+         dup_rate * 100, len(d['collisions']),
+         len(style), style_density, len(naming), name_files,
+         name_density * 100)
 
     return S.result(
-        's1', '规范', '重复、啰嗦、乱命名，三样都算', score, summary,
+        's1', tr('规范', 'Standard'),
+        tr('重复、啰嗦、乱命名，三样都算',
+           'duplication, verbosity, bad names — all three count'), score, summary,
         metrics={
             'files': files, 'py_files': len(scanned), 'js_files': len(js_items),
             'js_funcs': len(js_funcs), 'js_lines': js_lines,
@@ -612,13 +635,13 @@ def run(root, paths=None):
         evidence=ev,
         gaps=[{'metric': 'dup_rate', 'now': round(dup_rate, 4),
                'target': T.curve('s1_dup')[0],
-               'label': '重复率'},
+               'label': tr('重复率', 'dup rate')},
               {'metric': 'style_density', 'now': round(style_density, 2),
                'target': T.curve('s1_style')[0],
-               'label': '简洁问题（每千行）'},
+               'label': tr('简洁问题（每千行）', 'style issues (per 1k lines)')},
               {'metric': 'name_density', 'now': round(name_density, 4),
                'target': T.curve('s1_name')[0],
-               'label': '有命名问题的文件占比'}],
+               'label': tr('有命名问题的文件占比', 'files with naming issues')}],
     )
 
 

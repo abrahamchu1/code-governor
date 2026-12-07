@@ -33,6 +33,12 @@ before you start, and compare once after.
 
 ## Command reference (these flags are real; don't invent your own)
 
+Add `--lang en` anywhere on the line to get English output. It is not a
+per-command flag — it applies to the whole run, including `--help` and the HTML
+report. `ticket`, `gate` and the `--to-ticket` detail body are still Chinese
+under `--lang en`; say so if a user asks, don't claim otherwise.
+
+
 ```bash
 python gov.py check [path]              # six-line check, path defaults to cwd
 python gov.py check . --json            # full data — use this if you need to parse

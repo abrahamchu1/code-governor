@@ -25,6 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from lib import common as C          # noqa: E402
+from lib.i18n import tr              # noqa: E402
 from symptoms import common as S     # noqa: E402
 
 # 规则默认值。真正的判据在 config.json 的 bloat 段——保洁页上看得见、改得动。
@@ -199,20 +200,24 @@ def run(root):
                            'label': label, 'unit': unit, 'weight': weight, 'path': path})
 
     if fat:
-        hit('fat_file_lines', len(fat), fat_limit, '超行数上限的文件',
-            '个', weight=len(fat))
+        hit('fat_file_lines', len(fat), fat_limit,
+            tr('超行数上限的文件', 'files over the line limit'),
+            tr('个', ' files'), weight=len(fat))
     if rules.get('lines_per_feature') and lpf > rules['lines_per_feature']:
         hit('lines_per_feature', round(lpf, 1), rules['lines_per_feature'],
-            '每个功能点平均行数', '行', weight=lpf / 200.0)
+            tr('每个功能点平均行数', 'lines per feature'),
+            tr('行', ' lines'), weight=lpf / 200.0)
     if rules.get('artifact_ratio') is not None and art_ratio > rules['artifact_ratio']:
         hit('artifact_ratio', round(art_ratio, 3), rules['artifact_ratio'],
-            '产物占总体积', '', weight=art_ratio * 2)
+            tr('产物占总体积', 'artifacts share of total size'), '', weight=art_ratio * 2)
     if rules.get('daily_add_lines') and per_day and per_day > rules['daily_add_lines']:
         hit('daily_add_lines', round(per_day), rules['daily_add_lines'],
-            '日均净增行数', '行', weight=per_day / 100.0)
+            tr('日均净增行数', 'net lines added per day'),
+            tr('行', ' lines'), weight=per_day / 100.0)
     if rules.get('code_lines_budget') and code['lines'] > rules['code_lines_budget']:
         hit('code_lines_budget', code['lines'], rules['code_lines_budget'],
-            '代码总行数', '行', weight=code['lines'] / 10000.0)
+            tr('代码总行数', 'total code lines'),
+            tr('行', ' lines'), weight=code['lines'] / 10000.0)
 
     # 评分：超标规则条数是主项。曲线从 thresholds 读，不写死 0/5。
     from symptoms import thresholds as T
@@ -222,36 +227,43 @@ def run(root):
     ev = []
     for r, n in code['top'][:5]:
         if n >= fat_limit:
-            ev.append(S.ev('单文件 %d 行（上限 %d）' % (n, fat_limit),
+            ev.append(S.ev(tr('单文件 %d 行（上限 %d）', 'single file %d lines (limit %d)') % (n, fat_limit),
                            path=r, kind='fat_file', weight=n / 1000.0))
     for v in violations:
         if v['rule'] == 'fat_file_lines':
             continue                      # 上面已按文件逐条报过
-        ev.append(S.ev('%s %s%s 超过规则上限 %s%s'
+        ev.append(S.ev(tr('%s %s%s 超过规则上限 %s%s',
+                          '%s: %s%s over the limit of %s%s')
                        % (v['label'], v['now'], v['unit'], v['limit'], v['unit']),
                        path=v['path'], kind='rule_violation', weight=v['weight']))
     if art_ratio > 0.8:
-        ev.append(S.ev('产物体积占 %.0f%%，膨胀主要不是代码问题（%s）'
+        ev.append(S.ev(tr('产物体积占 %.0f%%，膨胀主要不是代码问题（%s）',
+                          'artifacts are %.0f%% of total size — the bloat is not in the code (%s)')
                        % (art_ratio * 100, _mb(art['artifact_bytes'])),
                        kind='artifact_dominant', weight=art_ratio))
 
-    summary = ('代码 %d 个源文件（py %d／js·ts %d）／%d 行，'
-               '功能点 %d 个（入口 %d＋子命令 %d＋路由 %d），'
-               '平均每个功能 %.0f 行；依赖 %d 个；产物 %s 占总体积 %.0f%%'
-               % (code['files'], code['py_files'], code['js_files'], code['lines'],
-                  features, code['entries'],
-                  code['cli_cmds'], code['routes'], lpf, deps,
-                  _mb(art['artifact_bytes']), art_ratio * 100))
+    summary = tr(
+        '代码 %d 个源文件（py %d／js·ts %d）／%d 行，'
+        '功能点 %d 个（入口 %d＋子命令 %d＋路由 %d），'
+        '平均每个功能 %.0f 行；依赖 %d 个；产物 %s 占总体积 %.0f%%',
+        '%d source files (py %d / js·ts %d), %d lines; '
+        '%d features (%d entry points + %d subcommands + %d routes), '
+        '%.0f lines per feature; %d dependencies; artifacts %s, %.0f%% of total size'
+    ) % (code['files'], code['py_files'], code['js_files'], code['lines'],
+         features, code['entries'],
+         code['cli_cmds'], code['routes'], lpf, deps,
+         _mb(art['artifact_bytes']), art_ratio * 100)
     if delta_lines is not None:
-        summary += '；较 %s 增加 %+d 行' % (since, delta_lines)
+        summary += tr('；较 %s 增加 %+d 行', '; since %s, %+d lines') % (since, delta_lines)
         if per_day is not None:
-            summary += '（日均 %+.0f 行）' % per_day
-    summary += '；规则 %d 条，超标 %d 条' % (len([k for k in rules if rules[k] is not None]), len(violations))
+            summary += tr('（日均 %+.0f 行）', ' (%+.0f/day)') % per_day
+    summary += tr('；规则 %d 条，超标 %d 条', '; %d rules, %d over the limit') % (len([k for k in rules if rules[k] is not None]), len(violations))
     if fat:
-        summary += '；%d 个文件超过 %d 行' % (len(fat), fat_limit)
+        summary += tr('；%d 个文件超过 %d 行', '; %d files over %d lines') % (len(fat), fat_limit)
 
     return S.result(
-        's2', '膨胀', '比它该有的大了几倍', score, summary,
+        's2', tr('膨胀', 'Bloat'),
+        tr('比它该有的大了几倍', 'several times bigger than it should be'), score, summary,
         metrics={
             'code_files': code['files'], 'code_lines': code['lines'],
             'py_files': code['py_files'], 'js_files': code['js_files'],
@@ -266,7 +278,7 @@ def run(root):
         # fat_file 的 now 是「几个文件」、limit 是「多少行」，两者不同量纲，
         # 直接并排会写成「3 > 1500」。这类规则的目标是 0 个超标文件。
         gaps=[({'metric': v['rule'], 'now': v['now'], 'target': 0,
-                'label': v['label'] + '（上限 %d 行）' % v['limit']}
+                'label': v['label'] + tr('（上限 %d 行）', ' (limit %d lines)') % v['limit']}
                if v['rule'] == 'fat_file_lines' else
                {'metric': v['rule'], 'now': v['now'], 'target': v['limit'],
                 'label': v['label']}) for v in violations])

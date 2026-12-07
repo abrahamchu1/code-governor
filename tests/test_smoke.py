@@ -266,5 +266,60 @@ class TunePlanTest(unittest.TestCase):
         self.assertIsNone(SC.to_num('不知道'), '读不出来要给 None，不能兜底成 0——0 是合法目标')
 
 
+class I18nTest(unittest.TestCase):
+    """输出语言。这几条防的是「翻了 90%，最后 10% 混在英文报告里」。
+
+    半句中文比全中文更难读：读的人会以为这工具只做了一半，然后关掉它。
+    所以这里不测「翻了多少」，测「英文模式下一个中文字都不出现」。
+    """
+
+    def setUp(self):
+        from lib import i18n as I
+        self._was = I.LANG
+
+    def tearDown(self):
+        from lib import i18n as I
+        I.set_lang(self._was)
+
+    def test_tr_switches_and_falls_back(self):
+        from lib import i18n as I
+        I.set_lang('zh')
+        self.assertEqual(I.tr('中文', 'English'), '中文')
+        I.set_lang('en')
+        self.assertEqual(I.tr('中文', 'English'), 'English')
+        # 缺英文回退中文，不抛错——半句中文比整段崩掉好，审计脚本负责把漏的指出来
+        self.assertEqual(I.tr('只有中文'), '只有中文')
+
+    def test_lang_accepts_locale_forms(self):
+        from lib import i18n as I
+        for v in ('en', 'EN', 'en-US', 'en_US'):
+            self.assertEqual(I.set_lang(v), 'en', v)
+        # 不认识的值当没设，不能把语言置成空
+        self.assertEqual(I.set_lang('klingon'), 'en')
+        self.assertEqual(I.set_lang('zh-CN'), 'zh')
+
+    def test_grade_has_english(self):
+        from symptoms import thresholds as TH
+        from lib import i18n as I
+        I.set_lang('en')
+        self.assertNotIn('\u5065', TH.grade_of(90), '档位在英文模式下不能是中文')
+
+    def test_check_has_no_chinese_in_english_mode(self):
+        """端到端：真跑一次 --lang en，输出里不许有中文。
+
+        只测 check，因为它是最常被跑的一条；ticket／gate 还没翻，
+        审计脚本把它们列在清单外，这里也不假装它们干净。
+        """
+        import re
+        import subprocess
+        r = subprocess.run([sys.executable, str(ROOT / 'gov.py'), 'check',
+                            str(ROOT), '--lang', 'en', '--no-suggest'],
+                           capture_output=True, text=True, encoding='utf-8',
+                           errors='replace', timeout=180)
+        out = (r.stdout or '') + (r.stderr or '')
+        zh = re.findall(r'[\u4e00-\u9fff]+', out)
+        self.assertEqual(zh[:5], [], '英文模式下 check 输出里还有中文：%s' % zh[:5])
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

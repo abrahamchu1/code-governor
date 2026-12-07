@@ -26,6 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from lib.i18n import tr              # noqa: E402
 from symptoms import common as S     # noqa: E402
 
 # 函数定义三种写法：函数声明、箭头函数赋值、类方法/对象方法
@@ -158,18 +159,21 @@ def scan(items, long_func=80, deep_nest=6, long_line=120,
             if f['lines'] > long_func:
                 style.append({'kind': 'c_long_func', 'path': e['r'], 'line': f['line'],
                               'weight': f['lines'] / 50.0,
-                              'text': '`%s` 有 %d 行（阈值 %d）'
+                              'text': tr('`%s` 有 %d 行（阈值 %d）',
+                                        '`%s` is %d lines long (limit %d)')
                                       % (f['name'], f['lines'], long_func)})
             if f['depth'] > deep_nest:
                 style.append({'kind': 'c_deep_nest', 'path': e['r'], 'line': f['line'],
                               'weight': f['depth'] / 3.0,
-                              'text': '`%s` 嵌套 %d 层（阈值 %d）'
+                              'text': tr('`%s` 嵌套 %d 层（阈值 %d）',
+                                        '`%s` nests %d deep (limit %d)')
                                       % (f['name'], f['depth'], deep_nest)})
         long_lines = [i for i, ln in enumerate(txt.splitlines(), 1) if len(ln) > long_line]
         if len(long_lines) >= min_long_lines:
             style.append({'kind': 'c_long_line', 'path': e['r'],
                           'line': long_lines[0], 'weight': len(long_lines) / 10.0,
-                          'text': '%d 行超过 %d 字符' % (len(long_lines), long_line)})
+                          'text': tr('%d 行超过 %d 字符', '%d lines over %d chars')
+                                  % (len(long_lines), long_line)})
         for f in fs:
             nm = f['name']
             if len(nm) <= 1:
@@ -177,17 +181,19 @@ def scan(items, long_func=80, deep_nest=6, long_line=120,
             if nm.lower() in MEANINGLESS:
                 naming.append({'kind': 'n_meaningless', 'path': e['r'],
                                'line': f['line'], 'weight': 1.0,
-                               'text': '空壳名 `%s`' % nm})
+                               'text': tr('空壳名 `%s`', 'empty name `%s`') % nm})
                 continue
             if '_' in nm and not RE_JS_UPPER.match(nm):
                 naming.append({'kind': 'n_func_case', 'path': e['r'],
                                'line': f['line'], 'weight': 1.0,
-                               'text': '`%s` 用了下划线' % nm})
+                               'text': tr('`%s` 用了下划线',
+                                         '`%s` uses underscores') % nm})
                 continue
             if not (RE_JS_CAMEL.match(nm) or RE_JS_PASCAL.match(nm)):
                 naming.append({'kind': 'n_func_case', 'path': e['r'],
                                'line': f['line'], 'weight': 1.0,
-                               'text': '`%s` 命名不合规范' % nm})
+                               'text': tr('`%s` 命名不合规范',
+                                         '`%s` is not named in the local style') % nm})
     return style, naming, funcs, total_lines
 
 
