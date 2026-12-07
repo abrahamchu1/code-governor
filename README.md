@@ -90,6 +90,46 @@ python gov.py check /path/to/your/project --html
 # → reports/体检-<project>.html   single file, no external requests, opens offline
 ```
 
+## See it work
+
+Don't trust a screenshot — generate the mess and check it.
+
+```bash
+python tools/demo.py
+```
+
+That writes a deliberately bad 7-file project into `tmp/messy/` and checks it:
+
+```
+  score 31 / 100 · rotting
+
+       symptom    score  finding
+  ---------------------------------------------------------------
+  S1  standard      0   6 files / 9 functions: 2 clone groups (duplication …)
+      · `load` has 3 byte-identical implementations (5 lines)   app.py
+      · the entire file is byte-identical, duplicated 2×        utils.py
+  S5  defects       0   3 TODO/FIXME/HACK (21.9 per 1k lines, oldest 0 days)
+  S3  drift        30   docs mention 1 of 6 files (17% coverage)
+  S2  bloat       100   6 files / 137 lines, 1 feature
+  S6  red lines     —   only 6 .py files: too small for this line to apply
+
+  do these three first
+  ---------------------------------------------------------------
+  1. Replace the 2 "except: pass" with at least a log line
+     why: the error vanishes — when it breaks, nothing is left behind
+     accept: re-run check; swallowed exceptions drops from 2
+     at config.py:13
+```
+
+Look at the S6 row: `—`, not 25. A six-file project has no "change one thing,
+break a dozen", so the line doesn't apply and doesn't score. That distinction is
+most of the design (DESIGN.md §3.3) — 25 would say "you did badly", 100 would say
+"you did well", and both would be false.
+
+The sample is generated rather than committed on purpose: a repo that ships bad
+code as an example will score itself badly, and a checker that can't pass its own
+check isn't worth running.
+
 ## The soul: a health plan for vibe coding
 
 Every day it slips a little: this function grows two lines, that file gains a
@@ -294,6 +334,7 @@ lib/                foundation: paths and IO, credential scanning, ticket state 
 symptoms/           six symptom lines, one file each, no cross-dependencies
 officers/align/     source parser (reused by S1: import graph, clone detection,
                     same-name-different-meaning)
+tools/demo.py       generates the deliberately messy sample; writes into tmp/, not tracked
 tests/              test suite; run it after changes
 SKILL.md            operating manual for AI agents (full)
 AGENTS.md           same, short version, auto-loaded by coding agents

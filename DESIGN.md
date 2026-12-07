@@ -232,7 +232,7 @@ One line per code file. Read this table before changing code; it saves re-derivi
 | `symptoms/s2_bloat.py` | Bloat: file length, files per directory, lines per feature, artifact ratio |
 | `symptoms/s3_drift.py` | Drift: doc coverage, orphan files, silent files, docstrings, stale docs |
 | `symptoms/s5_bug.py` | Defects: TODO debt, swallowed exceptions, skipped tests |
-| `symptoms/s6_redline.py` | Red lines: are hub files protected, did red lines ever block anything |
+| `symptoms/s6_redline.py` | Red lines: are hub files protected, did red lines ever block anything. Reads `<project>/redlines.json` first, so red lines follow the project rather than the tool; a group that covers none of the project's files counts as no group |
 | `symptoms/s4_tune.py` | Tuning line. No score. Two jobs: rank suggestions by leverage (the fallback without a model), and translate project goals into ordering and gaps (goals change order, not scores) |
 | `symptoms/to_ticket.py` | Turns findings into tickets. Always "awaiting review"; red lines never produce tickets |
 

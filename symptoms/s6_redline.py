@@ -39,9 +39,21 @@ def _apply_cfg():
     T.apply(globals(), 's6', {'hub_top': 'HUB_TOP', 'min_files': 'MIN_FILES'})
 
 
+def _redline_path_for(root):
+    """红线清单跟着工程走：先看被检查目录自己有没有，没有才用治理器自带的那份。
+
+    只看 root 这一层，不往上找。往上找会把「父仓库的红线」安到子目录头上，
+    而红线里的路径是相对父仓库根写的，对子目录一条都对不上——于是报「你有 3 条红线」
+    却一条也没覆盖，S6 还因为找不到枢纽而得满分。一个永远满分的检查比没有更坏。
+    """
+    p = Path(root) / 'redlines.json'
+    return p if p.exists() else C.REDLINES_PATH
+
+
 def _find_group(root):
-    """root 落在哪个红线组里。返回 (group_key, group) 或 (None, None)。"""
-    d = S.read_json(C.REDLINES_PATH, {}) or {}
+    """root 落在哪个红线组里。返回 (group_key, group, group_root)，找不到返回三个 None。"""
+    rl = _redline_path_for(root)
+    d = S.read_json(rl, {}) or {}
     groups = d.get('groups') or {}
     rp = Path(root).resolve()
     best, best_len = None, -1
@@ -49,10 +61,8 @@ def _find_group(root):
         gr = g.get('root')
         if gr is None or str(gr).strip() in ('', '.', './'):
             # root 留空表示「就是这份红线清单自己所在的那个仓库」，不是「正在被检查的目录」。
-            # 两者搞混的后果：拿它去体检别人的项目，别人的仓库也会被判「有 3 条红线、
-            # 覆盖 0 个文件」，S6 永远满分——一个永远不会报错的检查比没有更坏。
             # 锚在清单文件的父目录上，clone 到哪儿都跟着走。
-            grp = C.REDLINES_PATH.parent.resolve()
+            grp = rl.parent.resolve()
         else:
             try:
                 grp = Path(gr).resolve()
@@ -60,8 +70,8 @@ def _find_group(root):
                 continue
         if rp == grp or grp in rp.parents:
             if len(str(grp)) > best_len:
-                best, best_len = (k, g), len(str(grp))
-    return best if best else (None, None)
+                best, best_len = (k, g, grp), len(str(grp))
+    return best if best else (None, None, None)
 
 
 def _hub_files(root):
@@ -103,7 +113,7 @@ def run(root):
     items, partial = S.collect_py(root)
     total_py = len(items)
 
-    gkey, group = _find_group(root)
+    gkey, group, group_root = _find_group(root)
     deny = (group or {}).get('deny') or []
 
     protected = set()
@@ -113,6 +123,12 @@ def run(root):
 
     covered = len([p for p in protected if (root / p).exists()])
     coverage = (covered / float(total_py)) if total_py else 0.0
+
+    if group is not None and covered == 0 and root != group_root:
+        # 组是按它自己的仓库根写的，而这个目录不是那个根，一条路径都对不上。
+        # 这种情况多见于「体检一个被治理仓库的子目录」：父仓库有红线，这里一条没有。
+        # 说「你有 N 条红线」是假的，而且枢纽也没找到，S6 会得 100 分。
+        gkey, group, deny, protected = '', None, [], set()
 
     hubs = _hub_files(root)
     hub_unprotected = [(r, n) for r, n in hubs if r not in protected]

@@ -2,6 +2,7 @@
 state/
 reports/
 cases/
+tmp/
 __pycache__/
 *.pyc
 *.tmp
