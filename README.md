@@ -148,6 +148,8 @@ lib/                底座：路径与读写、凭据扫描、工单状态机、
 symptoms/           六条症状线，一条一个文件，互不依赖
 officers/align/     源码解析器（S1 复用：import 图、克隆检测、同名不同义）
 tests/              测试套件，改完先跑这个
+SKILL.md            给 AI 用的操作手册（完整版）
+AGENTS.md           同上，自动加载的短版入口
 criteria.json       判据表（数据，不是代码）
 redlines.json       红线清单（数据，不是代码）
 config.example.json 配置模板：抄成 config.json 再改
@@ -171,6 +173,30 @@ python -m unittest discover -s tests     # 测试
 ```
 
 全部子命令用 `python gov.py --help` 看，每个都有 `--help`。
+
+## 给 AI 用
+
+这套工具的主要使用者不是人，是 AI——因为改代码的是它。而它有一个结构性缺陷：**改完之后它不知道改了什么。** 每一处改动单独看都合理，测试跟着改绿，文档跟着改对，三层互相印证，恰好是最查不出来的偏离。
+
+所以仓库里带了两份给 AI 的说明书：
+
+| 文件 | 给谁 | 怎么生效 |
+|---|---|---|
+| `AGENTS.md` | Codex / Cursor / Gemini CLI / Jules | 放仓库根目录，自动读 |
+| `SKILL.md` | Claude Code、WorkBuddy 等带 skill 机制的工具 | 见下 |
+
+**Claude Code：**
+
+```bash
+mkdir -p .claude/skills/code-governor
+cp SKILL.md .claude/skills/code-governor/SKILL.md
+```
+
+**任何对话框（ChatGPT、Claude 网页版）：** 把 `SKILL.md` 全文粘进对话，加一句「在这个仓库里干活时按它来」。
+
+两份文件的重点不是命令列表，是**禁止清单**——AI 最容易犯的四个错：自己改判据让分数好看、自己宣布合格、跳过登记改红线文件、把检出的问题自己批量修完。这四条都写死了，理由也写了。
+
+`SKILL.md` 里还有一句值得人读的：分数掉了先分清**是代码变差了，还是判据被人改了**。如果是后者，你在代码里找不到任何对应的退化——这正是这个工具存在的理由。
 
 ## 它从哪来
 
