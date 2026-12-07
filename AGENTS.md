@@ -1,43 +1,55 @@
 # AGENTS.md
 
-这个仓库里有一个治理器（`gov.py`）。你在改代码前后要用它，完整操作手册见 **[SKILL.md](SKILL.md)**——先读那个，这份只是最硬的部分。
+This repo contains a governor (`gov.py`). Use it before and after changing code.
+The full manual is **[SKILL.md](SKILL.md)** — read that first. This file is only
+the hardest part.
 
-## 三条不许破
+## Three hard rules
 
-1. **不许自己改判据。** `criteria.json`、`redlines.json`、`symptoms/thresholds.py` 是标准不是代码。改它们等于改尺子，而尺子该不该动是人的判断。
-2. **不许自己宣布合格。** 可以说「check 现在 85 分，S1 是 65，原因是 X」，不能说「现在没问题了」。合格只有人能宣布。
-3. **不许跳过登记改红线文件。** 顺序永远是：`gate` 查 → `claim` 登 → 改。
+1. **Never change the criteria yourself.** `criteria.json`, `redlines.json` and
+   `symptoms/thresholds.py` are standards, not code. Editing them is editing the
+   ruler, and whether the ruler should move is a human judgment.
+2. **Never declare yourself passing.** You may say "check is 85, S1 is 65, because
+   X". You may not say "it's fine now". Only a human declares that.
+3. **Never edit a red-line file without registering.** The order is always:
+   `gate` → `claim` → edit.
 
-## 改之前
+## Before changing
 
 ```bash
-python gov.py status                                  # 这仓库现在什么样
-python gov.py check . --json > /tmp/before.json       # 留个底，改完好比
-python gov.py gate --action edit -p <要改的文件>       # 退出码 0 放行 / 1 拒绝
+python gov.py status                                  # what state is this repo in
+python gov.py check . --json > /tmp/before.json       # a baseline to compare against
+python gov.py gate --action edit -p <file>            # exit 0 allows / 1 refuses
 ```
 
-被拒就停下，告诉人「这个文件在红线内」，**别自己 claim 了继续**。
+If refused, stop and tell the human "this file is inside a red line". **Do not
+claim it yourself and carry on.**
 
-## 改之后
+## After changing
 
 ```bash
 python gov.py check . --json > /tmp/after.json
-python gov.py check . --to-ticket      # 发现的问题落单，标「等复核」
+python gov.py check . --to-ticket      # findings become tickets, marked "awaiting review"
 ```
 
-分数掉了先分清是代码变差了还是判据变了——判据在 `criteria.json` 和 `symptoms/thresholds.py` 里，如果是别人改了阈值，你在代码里找不到任何对应的退化。
+If the score dropped, first determine whether the code got worse or the criteria
+changed. Criteria live in `criteria.json` and `symptoms/thresholds.py`; if someone
+else moved a threshold, you will find no corresponding regression in the code.
 
-## 两个读输出的坑
+## Two ways to misread the output
 
-- `score: null` 是「这条线对这个仓库不成立」，不是 0 分。小项目没有红线清单不是缺陷。看到 `—` 别去修。
-- `evidence` 是坐标（`file.py:12`），先看那一行，别按 `summary` 猜。
+- `score: null` means "this line doesn't apply to this repo", not 0. A small
+  project with no red-line list is not defective. Don't "fix" a `—`.
+- `evidence` is a coordinate (`file.py:12`). Read that line; don't guess from the
+  `summary`.
 
-## 发现了问题怎么办
+## If you find a problem
 
-出单，不自己决定修不修：
+File a ticket; don't decide whether to fix it:
 
 ```bash
-python gov.py ticket note -t "标题" -p <路径>
+python gov.py ticket note -t "title" -p <path>
 ```
 
-单标「等复核」，人点头才动。你可以在单上写建议和代价，但动手要等。
+The ticket is marked "awaiting review". You may write the suggestion and its cost
+on the ticket, but wait for a human before acting.

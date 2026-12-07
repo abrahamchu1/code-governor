@@ -1,206 +1,276 @@
 ---
 name: code-governor
-description: 用治理器给 AI 改过的代码做体检与留痕。当你要改一个中等以上规模的仓库（尤其自己不是原作者、或改了核心模块）、要判断「这个文件能不能动」、要回答「分数为什么掉了」、或发现了问题需要留单时使用。六条症状线：规范、膨胀、漂移、缺陷、红线、调优。核心不是检测代码质量，是记「标准有没有被悄悄改过」。
+description: Use the governor to check and record AI-modified code. Use it when you are about to change a repo of non-trivial size (especially one you didn't write, or when touching core modules), when you need to answer "may this file be changed", when you need to explain "why did the score drop", or when you found a problem that needs a ticket. Six symptom lines: standard, bloat, drift, defects, red lines, tuning. The point is not code quality — it is recording whether the standard was quietly changed.
 ---
 
-# 治理器 · 给 AI 用的操作手册
+# code-governor · operating manual for AI agents
 
-**所有命令都在仓库根目录跑**（`gov.py` 所在的那一层）。子目录里跑 `python gov.py` 会找不到文件。
+**Run every command from the repo root** (the directory containing `gov.py`).
+Running `python gov.py` from a subdirectory won't find its files.
 
-你在一个装了治理器（`gov.py`）的仓库里干活。它不比你的判断更聪明，它做的是**跨时间比对**：把「现在的代码」和「上一次的标准」放在一起看。
+You are working in a repo that has a governor (`gov.py`) installed. It isn't
+smarter than your judgment; what it does is **compare across time** — it puts
+"the code now" next to "the standard last time".
 
-你最该记住的一句：**你改完之后，每一行都合理、测试全绿、文档也跟着改了——这三层互相印证，恰好是最查不出来的偏离。** 所以改之前先看基线，改之后再比一次。
+The one sentence to remember: **after you finish, every line is reasonable, the
+tests are green, and the docs match — three layers corroborating each other, which
+is exactly the deviation that is hardest to catch.** So look at the baseline
+before you start, and compare once after.
 
-## 什么时候必须调
+## When you must run it
 
-| 时机 | 命令 |
+| Situation | Command |
 |---|---|
-| 要动一个文件，不确定能不能碰 | `python gov.py gate --action edit -p <路径>` |
-| 接手一个不熟的仓库，先摸底 | `python gov.py check .` |
-| 改完一批文件，想知道有没有把东西改坏 | `python gov.py check .` 和改之前的分数比 |
-| 要动红线内的文件 | 先 `claim`，再改，别反过来 |
-| 发现了问题但不该由你决定修不修 | `ticket note` 或 `check --to-ticket` |
-| 要外发文件 / 推仓库前 | `python gov.py gate --action send -p <文件>` |
+| About to touch a file, unsure if you may | `python gov.py gate --action edit -p <path>` |
+| Taking over an unfamiliar repo, need the lay of the land | `python gov.py check .` |
+| Changed a batch of files, want to know if you broke something | `python gov.py check .` and compare with the pre-change score |
+| Need to change a file inside a red line | `claim` first, then edit — never the other way |
+| Found a problem but shouldn't decide whether to fix it | `ticket note` or `check --to-ticket` |
+| About to send a file / push a repo | `python gov.py gate --action send -p <file>` |
 
-`gate` 退出码：**0 放行、1 拒绝**。它可以直接串在命令后面：`python gov.py gate --action edit -p x.py && 你的修改脚本`。
+`gate` exit codes: **0 allows, 1 refuses**. It chains directly:
+`python gov.py gate --action edit -p x.py && your-edit-script`.
 
-## 命令速查（参数是真的，别自己编）
+## Command reference (these flags are real; don't invent your own)
 
 ```bash
-python gov.py check [路径]              # 六线体检，路径默认当前目录
-python gov.py check . --json            # 完整数据，你要解析就用这个
-python gov.py check . --changed         # 只查 git 改动的 .py（快，pre-commit 用）
-python gov.py check . --to-ticket       # 把发现落成工单，全部标「等复核」
-python gov.py check . --html            # 另存独立 HTML 报告到 reports/
-python gov.py check . --goal "s1=90"    # 临时给目标分，只影响排序不影响分数
+python gov.py check [path]              # six-line check, path defaults to cwd
+python gov.py check . --json            # full data — use this if you need to parse
+python gov.py check . --changed         # only git-changed .py (fast, for pre-commit)
+python gov.py check . --to-ticket       # findings become tickets, all "awaiting review"
+python gov.py check . --html            # standalone HTML report into reports/
+python gov.py check . --goal "s1=90"    # temporary target scores; ordering only, not scores
 
-python gov.py tune brief                # 出调优任务书（给模型读的 prompt）
+python gov.py tune brief                # tuning work order (a prompt for a model)
 python gov.py tune brief --out .governor/brief.md
-python gov.py tune apply plan.json      # 收模型交回的判断，校验后落工单
-python gov.py tune status               # 目标推进到哪、上一轮说了什么
+python gov.py tune apply plan.json      # validate the model's decisions, create tickets
+python gov.py tune status               # where the goals stand, what last round said
 
-python gov.py status                    # 红线封了什么 / 工单池 / 上次体检分数
+python gov.py status                    # what's sealed / ticket pool / last score
 
-python gov.py init                      # 封红线基线：记下受保护文件此刻的指纹
-python gov.py init --only core          # 只重封某一组，其余保留原基线
+python gov.py init                      # seal the red-line baseline (fingerprints now)
+python gov.py init --only core          # re-seal one group, keep the others
 
-python gov.py claim -m "改了什么" --impact "影响面" --ran "实跑结果" -p <路径>
-                                        # 登记一次变更，默认 24 小时有效
+python gov.py claim -m "what changed" --impact "blast radius" --ran "actual result" -p <path>
+                                        # register a change; valid 24h by default
 
-python gov.py gate --action edit -p <路径>   # 这个文件能不能改
-python gov.py gate --action pack             # 打包前
-python gov.py gate --action send -p <文件>   # 外发前查凭据，命中即拒
+python gov.py gate --action edit -p <path>   # may this file change
+python gov.py gate --action pack             # before packaging
+python gov.py gate --action send -p <file>   # credential scan before sending, refuse on hit
 
-python gov.py ticket new -t "标题" -p <路径> -s high|mid|low
-python gov.py ticket note -t "对话里发现的一条" -p <路径>
-python gov.py ticket list                # 看板
+python gov.py ticket new -t "title" -p <path> -s high|mid|low
+python gov.py ticket note -t "something found in conversation" -p <path>
+python gov.py ticket list                # board
 python gov.py ticket show T-0001
-python gov.py ticket block T-0001 --as ready|review|external|rule|record -m "卡在哪"
+python gov.py ticket block T-0001 --as ready|review|external|rule|record -m "what's blocking"
 python gov.py ticket start T-0001
-python gov.py ticket submit T-0001 --claim c<编号>
-python gov.py ticket verify T-0001 --cmd "复现命令" --run
-python gov.py ticket close T-0001 --rule criteria --entry "写进判据的规则原文"
-python gov.py ticket close T-0001 --rule none --reason "为什么不修也不用立规矩"
-python gov.py ticket wontfix T-0001 -m "为什么接受这个代价"
-python gov.py backlog                    # 哪些关单回写还没真进判据
+python gov.py ticket submit T-0001 --claim c<id>
+python gov.py ticket verify T-0001 --cmd "repro command" --run
+python gov.py ticket close T-0001 --rule criteria --entry "the rule text written into the criteria"
+python gov.py ticket close T-0001 --rule none --reason "why no rule is needed and this is accepted"
+python gov.py ticket wontfix T-0001 -m "why this cost is acceptable"
+python gov.py backlog                    # which closed tickets never reached the criteria
 
-python gov.py case -t "事故标题" -s high -m "现象/根因/损失" --regress "回归命令"
+python gov.py case -t "incident title" -s high -m "symptom/cause/loss" --regress "regression command"
 ```
 
-## 怎么读 check 的输出
+## How to read `check` output
 
 ```
-总分 79 ／ 100 · 尚可
-  S1   规范    85   克隆 3 组、同名不同义 2 处
-  S3   漂移    89   ...
+score 79 / 100 · fair
+  S1   standard   85   clone groups 3, same-name-different-meaning 2
+  S3   drift      89   ...
 ```
 
-六条线，五条打分一条只出建议：
+Six lines: five score, one only advises.
 
-| 线 | 问什么 | 权重 |
+| Line | Asks | Weight |
 |---|---|---|
-| S1 规范 | 重复、啰嗦、乱命名 | .28 |
-| S3 漂移 | 文档说一套、代码是另一套 | .28 |
-| S2 膨胀 | 单个文件大到读不完 | .17 |
-| S6 红线 | 关键文件有没有保护、有没有被改过 | .17 |
-| S5 缺陷 | 待办标记、静默吞异常 | .10 |
-| S4 调优 | 只出建议，不打分 | — |
+| S1 standard | duplication, verbosity, bad names | .28 |
+| S3 drift | docs say one thing, code another | .28 |
+| S2 bloat | a single file too big to read | .17 |
+| S6 red lines | are key files protected, were they changed | .17 |
+| S5 defects | TODO markers, swallowed exceptions | .10 |
+| S4 tuning | advises only, no score | — |
 
-三条容易读错的：
+Three easy misreadings:
 
-1. **`score: null` 是「这条线对当前仓库不成立」，不是 0 分。** 小项目没有红线清单不是缺陷，所以 S6 会返回 `null`，聚合时整条剔除、剩余权重归一化。看到 `—` 别去「修」它。
-2. **`gaps` 是缺口不是错误。** 每条 `{metric, now, target, label}`，说的是「这个指标现在多少、该多少」，不是「你犯错了」。
-3. **`evidence` 是坐标。** 形如 `file.py:12`，改之前先去看那一行，别按 summary 猜。
+1. **`score: null` means "this line doesn't apply to this repo", not 0.** A small
+   project with no red-line list is not defective, so S6 returns `null`; the
+   aggregate drops the whole line and renormalizes the remaining weights. Seeing
+   `—` doesn't mean go "fix" it.
+2. **`gaps` are gaps, not errors.** Each is `{metric, now, target, label}` — "this
+   metric is here, it should be there" — not "you made a mistake".
+3. **`evidence` is a coordinate.** Like `file.py:12`. Go read that line before
+   acting; don't infer from the summary.
 
-`prev` 字段是上一次同根的分数。**分数掉了先分清两件事**：代码变差了，还是判据变了？判据在 `criteria.json` 和 `symptoms/thresholds.py` 里——如果是别人改了阈值，你会在代码里找不到任何对应的退化。这正是这个工具存在的理由。
+The `prev` field is the last score for the same root. **When the score drops,
+separate two things first**: did the code get worse, or did the criteria change?
+Criteria live in `criteria.json` and `symptoms/thresholds.py` — if someone else
+moved a threshold, you will find no corresponding regression in the code. That is
+precisely why this tool exists.
 
-## 禁止清单（这部分比命令重要）
+## Prohibitions (this part matters more than the commands)
 
-**1. 不许自己改判据。** `criteria.json`（判据表）、`redlines.json`（红线清单）、`symptoms/thresholds.py`（阈值）都是**数据/标准，不是代码**。改它们等于改尺子。你没有权限判断「这条规则该不该放宽」——那是人的判断。
+**1. Never change the criteria yourself.** `criteria.json` (criteria table),
+`redlines.json` (red-line list), `symptoms/thresholds.py` (thresholds) are
+**data and standards, not code**. Editing them is editing the ruler. You have no
+authority to decide "this rule should be loosened" — that is a human judgment.
 
-**2. 不许自己宣布合格。** 这不是礼貌问题，`criteria.json` 的 `total_rules` 里钉着这条：治理器不得宣布自己合格，合格只有人能宣布。你可以说「这次 check 是 85 分，S1 是 65，原因是 X」，不能说「现在没问题了」。
+**2. Never declare yourself passing.** This isn't etiquette; it's pinned in
+`criteria.json`'s `total_rules`: the governor may not declare itself passing, only
+a human can. You may say "check is 85 this time, S1 is 65, because X". You may not
+say "it's fine now".
 
-**3. 不许为了让分数好看而动判据。** 分数掉了 → 改阈值 → 分数回来了。这是这套工具最危险的失效方式，比不改更坏，因为它把「标准」变成了「结果的下游」。
+**3. Never touch the criteria to make the score look better.** Score drops →
+loosen a threshold → score comes back. This is the most dangerous failure mode of
+the whole design, worse than doing nothing, because it turns the standard into a
+downstream function of the result.
 
-**4. 不许跳过 `claim` 直接改红线文件。** 顺序是 `gate` 查 → `claim` 登 → 改 → 报。反过来做，等于事后补理由，跟不登记没区别。
+**4. Never edit a red-line file without `claim`.** The order is `gate` → `claim` →
+edit → report. Done backwards, it's retrofitting a justification, which is the
+same as not registering at all.
 
-**5. 不许自己把 `check` 报出来的问题批量修完。** 检出即落单，单标「等复核」，人点头才动。你可以在单上写清「我建议这么改、代价是什么」，但动手要等。
+**5. Never batch-fix everything `check` reported.** Detection creates a ticket
+marked "awaiting review"; a human agrees before anything moves. You may write
+"I suggest this change, at this cost" on the ticket — but wait before acting.
 
-**6. 不许用 `--force` 绕关单闸。** 关单有四个条件，缺一条就不许关：有 claim 登记、回归真跑过且结果 pass、回归命令不是占位符、回写规则三选一（选 none 要写理由，选 criteria/redlines 要写规则原文）。还有一条：**最新一轮体检里这个问题还在，就不许关**。`--force` 只用于「确认这次关的是别的东西」，不是用来过关的。
+**6. Never use `--force` to bypass the close gates.** Closing has four conditions,
+all required: a `claim` registration, a regression that actually ran and passed, a
+regression command that isn't a placeholder, and a rule write-back choice (choosing
+`none` requires a reason; choosing `criteria`/`redlines` requires the rule text).
+Plus one more: **if the problem still shows up in the latest check, it cannot be
+closed.** `--force` is for "I'm closing something else", not for getting through.
 
-**7. 不许加校验、加闸门、加软否决。** 发现了保护缺失，报出来等人决定。自己加一层「顺手加个校验」看着无害，实际是把判断权从人手里拿走了。
+**7. Never add checks, gates or soft vetoes.** If you find a missing protection,
+report it and let a human decide. Quietly adding "just a small validation" looks
+harmless and takes the judgment out of human hands.
 
-## 工单状态机（别乱跳）
+## Ticket state machine (don't skip steps)
 
 ```
-new ──block --as ready──> fixing ──start──> (改) ──submit --claim──> verifying
-                                                                      │
-                                          verify --cmd ... --run ─────┤
-                                                                      ▼
-                                                    close --rule ... 或 wontfix
+new ──block --as ready──> fixing ──start──> (edit) ──submit --claim──> verifying
+                                                                       │
+                                             verify --cmd ... --run ───┤
+                                                                       ▼
+                                                     close --rule ... or wontfix
 ```
 
-- `block` 的五个卡点：`ready` 现在就能动手／`review` 等人看／`external` 等外部／`rule` 等口径／`record` 等登记。
-- `submit --claim` 里的 claim 编号必须真在登记簿里且没过期，编不出来。
-- `verify --cmd` 必须是**能复现原问题**的命令：修好前 `rc!=0`、修好后 `rc==0`。写 `python -c "print(1)"` 这种永远通过的占位符，`verify` 当场就拒（不是等到关单才拦）。
+- `block` has five states: `ready` (can start now) / `review` (waiting on a human) /
+  `external` (waiting outside) / `rule` (waiting on a decision) / `record` (waiting
+  on registration).
+- The claim id in `submit --claim` must exist in the registry and not be expired —
+  you can't make one up.
+- `verify --cmd` must be a command that **reproduces the original problem**:
+  `rc!=0` before the fix, `rc==0` after. A placeholder like
+  `python -c "print(1)"` is refused on the spot, not at close time.
 
-## 一次完整的干活顺序
+## A complete work sequence
 
 ```bash
-# 1. 摸底：这个仓库现在什么样
+# 1. Lay of the land
 python gov.py status
 python gov.py check . --json > /tmp/before.json
 
-# 2. 要动的文件，先问门
+# 2. Ask the gate before touching anything
 python gov.py gate --action edit -p src/core.py
-#   拒绝 → 停下，告诉人「这个文件在红线内，需要先登记」，别自己 claim 了继续
+#   refused → stop, tell the human "this file is inside a red line, it needs
+#   registration first". Do not claim it yourself and continue.
 
-# 3. 放行才改；红线内的话先登记
-python gov.py claim -m "把 X 抽成独立函数" --impact "core.py 及其 3 个调用方" -p src/core.py
+# 3. Allowed → edit. Inside a red line → register first
+python gov.py claim -m "extract X into its own function" --impact "core.py and its 3 callers" -p src/core.py
 
-# 4. 改
+# 4. Edit
 
-# 5. 再体检，和 before 比
+# 5. Check again, compare with before
 python gov.py check . --json > /tmp/after.json
 
-# 6. 发现的问题落单，不要自己修
+# 6. Turn findings into tickets; do not fix them yourself
 python gov.py check . --to-ticket
 ```
 
-## 调优会话：被叫来做判断时怎么办
+## Tuning session: when you're called in to judge
 
-人被问「先改哪一处」的时候，需要的不是排序，是判断。这一段是你的活，不是脚本的活。
+When a human asks "what should I fix first", what they need is judgment, not
+sorting. This is your job, not the script's.
 
 ```bash
 python gov.py tune brief --out .governor/brief.md
 ```
 
-任务书里七节：目标、现状、差距、趋势、已有工单与驳回记忆、你不能做什么、你要交什么。
-**七节都要读完再动笔**，尤其第五节——里面是人已经否掉的建议，重复提一遍等于让这份报告失去可信度。
+The work order has seven sections: goals, current state, gaps, trend, existing
+tickets and rejection memory, what you may not do, and what you must deliver.
+**Read all seven before writing anything**, especially the fifth — it holds
+suggestions a human already rejected, and repeating one destroys the report's
+credibility.
 
-判断的顺序（这个顺序比结论重要）：
+Order of judgment (the order matters more than the conclusion):
 
-1. **先找一条动作同时收窄多条线差距的。** 有就排第一。合并克隆能同时降重复率、降行数、
-   降阅读难度，比「把分最低那条线修一修」值钱得多。
-2. **再看差距小但成本极低的。** 改个名字、补一句 docstring，十分钟的事，值得占一个位置。
-3. **差距大但成本高到要重构的，放进 `withheld` 并写清为什么忍住。**
-   `withheld` 比 `items` 更能说明你的判断力——你看到了什么、为什么先不做。
-4. **已达标的不提，已有人在做的不重复提。**
-5. **确实没什么值得做的，`items` 给空数组。** 凑三条比只给一条更糟。
+1. **Look for one action that narrows several lines at once.** If it exists, it
+   goes first. Merging clones lowers duplication, line count and reading difficulty
+   together — worth far more than "fix whichever line scores lowest".
+2. **Then look for small gaps with very low cost.** A rename, a one-line
+   docstring: ten minutes, worth a slot.
+3. **Big gap, high cost, needs a rewrite → put it in `withheld` and say why you
+   held back.** `withheld` demonstrates your judgment better than `items`: what you
+   saw and chose not to do yet.
+4. **Don't mention what's already met. Don't repeat what someone is already doing.**
+5. **If there really is nothing worth doing, `items` is an empty array.** Padding to
+   three is worse than delivering one.
 
-交回来之前自查四件事：
+Four self-checks before you hand it back:
 
-- 每条 `title` 带具体对象吗？「优化重复代码」不行，「合并 lib/ 下三个 collect 实现」才行。
-- 每条 `accept` 是能跑的命令或能被数出来的状态吗？「代码更清晰」不算验收。
-- 每条 `evidence.path` 是磁盘上真有的文件吗？编的会被 `apply` 打回，而且会打回整条。
-- 超过 5 件了吗？只收前 5 件，剩下的等于白写。
+- Does each `title` name a concrete object? "Improve duplication" fails;
+  "merge the three collect implementations under lib/" passes.
+- Is each `accept` a command you can run, or a state you can count? "Clearer code"
+  is not acceptance.
+- Is each `evidence.path` a file that really exists on disk? Fabricated ones are
+  rejected by `apply`, and the whole item is rejected with them.
+- More than 5 items? Only the first 5 are kept; the rest are wasted.
 
-**判据的事只能提，不能改。** 觉得某条判据对这个项目不成立，写进 `criteria_notes`，
-一句「为什么不成立」就够。不要去改 `criteria.json`、`redlines.json`、`symptoms/thresholds.py`——
-那是尺子，改尺子让分数好看，是这个工具最想防的事。
+**Criteria can be proposed, never changed.** If you think a criterion doesn't
+apply to this project, write it in `criteria_notes`, one sentence on why. Do not
+edit `criteria.json`, `redlines.json` or `symptoms/thresholds.py` — that's the
+ruler, and making the score look good by moving the ruler is exactly what this
+tool exists to prevent.
 
-## 这个工具的自我约束
+## The tool's own constraints
 
-`criteria.json` 的 `total_rules` 里有几条是**它对 AI 的约束**，不是对你的项目的评价。读一遍，比读功能列表有用：
+Some entries in `criteria.json`'s `total_rules` are **constraints on AI**, not
+judgments about your project. Reading them is more useful than reading the feature
+list:
 
-- 不得自行加规则、加校验、加软否决。缺保护只报不加。
-- 不得宣布自己合格。
-- 只修好一个不算结案，必须回答「给规则加哪一条」。
-- 发现了问题只出单，不替人决定修不修。
-- 红线是人的判断，工具不生成红线。
+- It may not add rules, checks or soft vetoes. Missing protection is reported, not added.
+- It may not declare itself passing.
+- Fixing one instance doesn't close a ticket; it must answer "which rule does this add".
+- It only files tickets; it doesn't decide whether to fix.
+- Red lines are a human judgment; the tool never generates them.
 
-红线清单空着是**正常状态**，不是待办。一个会自己给自己上闸门的工具，是这套东西最危险的失效方式。
+An empty red-line list is **a normal state**, not a to-do. A tool that installs its
+own gate is the most dangerous way this kind of thing fails.
 
-## 常见误解
+## Common misconceptions
 
-- **「体检 100 分就是好代码」** 不是。它测的是「有没有六类可测量的退化」，测不出设计对不对、需求做没做对。
-- **「分数低就先修分数最低那条」** 不一定。S6 低往往是缺基线（跑 `init`），不是代码烂；S3 低往往是文档没写文件名，不是文档错了。
-- **「文档过期是我改代码造成的」** 未必。刚 clone 的仓库所有文件同一秒写出，mtime 比较已经留了余量，但如果你的工具链批量重写了 mtime，会误报。
-- **「本地跑和 CI 跑分数应该一样」** 不一定。S3 的「文档过期」比的是 mtime，同一份代码在不同机器上 mtime 历史不同，分数可能差几分。比分数之前先确认比的是同一棵树。
+- **"100 means good code."** No. It measures six kinds of measurable degradation. It
+  can't tell whether the design is right or the requirements are right.
+- **"Low score → fix the lowest line first."** Not necessarily. Low S6 usually means
+  a missing baseline (run `init`), not bad code; low S3 usually means the docs don't
+  name files, not that the docs are wrong.
+- **"Stale docs are my fault for changing code."** Not always. A freshly cloned repo
+  writes every file in the same second; the mtime comparison already leaves margin,
+  but a toolchain that rewrites mtimes in bulk will produce false positives.
+- **"Local and CI scores should match."** Not necessarily. S3's staleness compares
+  mtimes; the same code on different machines has different mtime histories, so
+  scores can differ by a few points. Before comparing scores, make sure you're
+  comparing the same tree.
 
-## 什么时候别用它
+## When not to use it
 
-- 一次性脚本、几个文件的小工具：S6 会返回 `null`、S3 只要求有 README，能跑但没什么信息量。
-- 纯前端 / 非 Python 项目：S1 只对 JS/TS 做了正则级补充，深度远不如 Python。
-- 想让它替你判断「这个设计对不对」：它不判断设计，只判断可测量的退化。
-- 你只有 30 秒：`check` 本身很快，但 `init` 封基线在大仓库上要扫全树。先跑 `check --changed`。
+- One-off scripts and tiny tools: S6 returns `null`, S3 only asks for a README — it
+  runs, but says little.
+- Pure frontend / non-Python projects: S1 only has a regex-level supplement for
+  JS/TS, far shallower than the Python analysis.
+- Wanting it to judge whether the design is right: it doesn't judge design, only
+  measurable degradation.
+- You have 30 seconds: `check` is fast, but `init` scans the whole tree on a large
+  repo. Use `check --changed` first.

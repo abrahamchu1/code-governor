@@ -1,219 +1,264 @@
-# 设计取舍
+# Design trade-offs
 
-这份文档讲「为什么这么设计」，不讲用法。用法在 [README](README.md)。
+This document explains *why* it's built this way, not how to use it. Usage is in
+the [README](README.md).
+
+**English** · [中文](DESIGN.zh-CN.md)
 
 ---
 
-## 一、为什么按「病症」分线，不按「检查项」分
+## 1. Why lines are split by symptom, not by check
 
-先说清这东西是什么：**一份 vibe coding 的保健计划，不是判卷。**
+First, what this thing is: **a health plan for vibe coding, not a grader.**
 
-判卷要一个结论（合格／不合格），读完就放下；保健只要几个数，让你看得清哪条在退。
-下面所有取舍都是从这一条推出来的——包括为什么分六条线，为什么分数允许为空，
-为什么它不自动修，为什么它不宣布你合格。
+A grader wants a verdict (pass / fail) that you read and put down. A health plan
+wants a few numbers that show which indicator is sliding. Every trade-off below
+follows from that — including why there are six lines, why a score is allowed to be
+empty, why it doesn't auto-fix, and why it won't declare you passing.
 
-最初的版本是一张检查项清单：哈希对不对、文档新不新、有没有硬编码凭据、
-测试有没有断言。每一项都有明确的通过条件，跑完给一张绿表。
+The first version was a checklist: are the hashes right, are the docs fresh, is
+there a hardcoded credential, do the tests assert anything. Every item had a clear
+pass condition, and the run produced a green table.
 
-问题出在人怎么用它。没人会问「今天该跑哈希还是跑扫描」，只会问
-**「我这是不是又堆了一坨重复代码」**。清单的组织方式和使用者的提问方式对不上，
-结果就是：表很绿，人还是不知道自己该干什么。
+The problem was how people used it. Nobody asks "should I run the hash check or the
+scan today"; they ask **"is this turning into a pile of duplicate code again"**. The
+organisation of the checklist didn't match the question in the user's head, so the
+table was green and the person still didn't know what to do.
 
-所以换轴，按**病症**分六条线：规范、膨胀、漂移、缺陷、红线、调优。
-每条线回答一个人会真的问出口的问题：
+So the axis changed: six lines by **symptom** — standard, bloat, drift, defects,
+red lines, tuning. Each line answers a question someone would actually ask out loud:
 
-| 线 | 人问的问题 |
+| Line | The question |
 |---|---|
-| 规范 | AI 是不是越写越像一坨 |
-| 膨胀 | 是不是有文件大到读不完了 |
-| 漂移 | 文档和代码说的还是不是同一件事 |
-| 缺陷 | 出了问题查得到原因吗 |
-| 红线 | 关键文件被改过，我知道吗 |
-| 调优 | 该改的地方这么多，先动哪个 |
+| Standard | is the AI writing the same thing over and over |
+| Bloat | is there a file too big to read anymore |
+| Drift | do the docs and the code still say the same thing |
+| Defects | when something breaks, can I find out why |
+| Red lines | if a critical file changed, would I know |
+| Tuning | so much to fix — which one first |
 
-**换轴不改判据。** 这是刻意的：如果换轴时顺手调了标准，「分数变了」
-到底是因为改了组织方式还是改了尺子，永远说不清。六条线用的是原来那批检测，
-只是换了个顺序讲。
+**The axis changed; the criteria did not.** That's deliberate: if you also nudge the
+standards while reorganising, then "the score changed" can never be attributed to
+the reorganisation or to the ruler. The six lines use the same checks as before;
+only the order of telling changed.
 
-## 二、四条自我约束
+## 2. Four self-imposed constraints
 
-**一、阈值全在配置里。** `config.json` 的 `check` 段：权重、85/70/55/40 四档、
-每条打分曲线的 target/floor、长函数多少行、深嵌套几层、出单上限。
-改旋钮不用改代码，下一次跑立即生效。缺键退回代码里的默认值——
-配置写坏了不能让整条线停摆。
+**One: every threshold lives in config.** `config.json`'s `check` section holds the
+weights, the four grades (85/70/55/40), the target/floor of each scoring curve, how
+many lines counts as a long function, how deep counts as deep nesting, and the
+ticket cap. Turn a knob without touching code, effective on the next run. Missing
+keys fall back to defaults in code — a broken config must not stall a whole line.
 
-**二、检测归检测，修不修是人点头。** 检出的问题落成工单时一律标「等复核」。
-人看完表态，接受才动。拒绝过的会进否决记忆，**除非问题数涨到当时的 1.2 倍**，
-否则不再自动建单——没有这一条，驳回等于没驳，池子只会越关越多。
+**Two: detection is detection; fixing needs a human nod.** Findings become tickets
+marked "awaiting review". A human looks, and only on acceptance does anything move.
+Rejected items go into rejection memory, and **won't be re-filed unless the count
+grows to 1.2× what it was** — without that, rejecting something is the same as not
+rejecting it, and the pool only grows.
 
-**三、每次都要能和上次比。** 历史文件里记总分与各线分，报告里直接出
-「重复代码 36→34（−2）」。只记行数不记分数的那种历史，看不出「改完到底好没好」。
+**Three: every run must be comparable to the last.** The history file records the
+total and each line's score, so the report can say "duplication 36 → 34 (−2)"
+directly. A history that records line counts but not scores can't answer "did it
+actually get better".
 
-**四、红线不出建议。** 红线那条线只报「哪些枢纽文件没有任何保护」，
-绝不提「你应该补一条红线」。系统给自己上闸门，是这类工具最危险的失效方式。
+**Four: the red-line line gives no advice.** It reports "these hub files have no
+protection" and never "you should add a red line". A system that installs its own
+gate is the most dangerous failure mode for this class of tool.
 
-## 三、三条关于判据的经验
+## 3. Three lessons about criteria
 
-这三条是踩出来的，比代码值钱。
+These were paid for; they're worth more than the code.
 
-### 1. 判据的量纲要写对
+### 3.1 Get the units right
 
-「文档漂移」最初把「缺 docstring 的函数数」和「文档过期的文件数」直接相加，
-再除以文件数。一个 156 文件的工程只要有 259 个函数没写说明，比值就到 1.66，
-直接顶到 0 分——这条线再怎么补文档也涨不动，等于失效。
+"Documentation drift" originally added "functions missing a docstring" to "files with
+stale docs" and divided by file count. A 156-file project with 259 undocumented
+functions produced a ratio of 1.66, pinned at zero — the line could never recover no
+matter how much documentation you wrote. Effectively dead.
 
-两个量纲不同的东西不能相加。改成两个比值分开算再加权之后，它才真的会随
-「写了多少说明」动。
+Two quantities with different units can't be added. Split into two ratios, scored
+separately and weighted, it finally moves when you write more docs.
 
-**判据算错比判据太松更坏**：太松会被看见（分数虚高，有人会质疑），
-算错只会让人放弃这条线——因为涨不动，涨不动就没人再管它。
+**A criterion that computes the wrong thing is worse than one that's too lenient.**
+Too lenient gets noticed (the score looks inflated, someone objects). Wrong just
+makes people give up on the line — it can't move, and a number that can't move stops
+being watched.
 
-### 2. 不打分的线不要排进分数表
+### 3.2 A line without a score doesn't belong in the score table
 
-五条线的权重加起来正好 1，调优那条**不在里面**。它的输出是「先动哪一处」
-的动作清单，本身没有「好坏」这个量纲，硬给一个分数只会让总分失去意义。
+The five lines' weights sum to exactly 1. Tuning **isn't in there**. Its output is an
+action list — "do this first" — which has no good/bad dimension; forcing a score on
+it only makes the total meaningless.
 
-把它排进分数表的后果不是多一行，而是那一行永远显示「这次没出结果」——
-看的人会以为有个工具坏了，去查一个根本不存在的故障。
+Putting it in the table doesn't just add a row; that row permanently reads "no result
+this time", and the reader concludes a tool is broken and goes hunting for a fault
+that doesn't exist.
 
-### 3. 判据要会说「这件事不归我管」
+### 3.3 A criterion must be able to say "this isn't mine"
 
-红线那条线最初对任何仓库都判：没有红线清单就是 25 分。这在 156 个文件的工程上
-是对的（它真的该有），在 3 个文件的小工具上是错的——**没有红线清单不是缺陷，
-是这件事对它不成立**。给 25 分等于说「你做得很差」，给 100 分等于说「你做得很好」，
-两句话都是假的。
+The red-line line originally judged every repo: no red-line list meant 25 points. On
+a 156-file project that's right (it really should have one). On a three-file tool it's
+wrong — **not having a red-line list isn't a defect, it's a question that doesn't
+apply.** 25 says "you did badly"; 100 says "you did well"; both are false.
 
-所以结果结构里分数允许为空，意思是「不适用」：
+So the result structure allows an empty score, meaning "not applicable":
 
-- 聚合时整条剔除，**剩余权重归一化**。少一条还按原分母算，等于把「不归它管」
-  当成「它考了 0 分」，小项目永远上不了 70。
-- 终端、面板、HTML 报告一律显示「—」，排最后。用 0 顶会把它染成红色
-  「在烂」——小工具看到自己的红线一栏在烂，只会以为自己很糟。
-- 不适用的线不出建议：一条不成立的判据不该变成待办。
+- The aggregate drops the whole line and **renormalises the remaining weights**.
+  Keeping the original denominator counts "not mine" as "scored zero", and small
+  projects can never reach 70.
+- Terminal, panel and HTML report all show "—" and sort it last. Using 0 paints it red
+  as "rotting" — a small tool seeing its red-line column rotting just concludes it's
+  bad.
+- A line that doesn't apply produces no suggestions: a criterion that doesn't hold
+  shouldn't become a to-do.
 
-触发条件按**项目规模**，不按「有没有配置」：少于 10 个源文件不谈红线，
-少于 5 个文件只要求「有文档」而不要求逐个文件被点名——3 个文件的项目
-README 写「我的小工具」就够了，没人会写「详见 app.py」，按点名判它永远是 0%。
+The trigger is **project size**, not "has a config": under 10 source files, red lines
+aren't discussed; under 5 files, only "has docs" is required rather than naming each
+file — a three-file project with a README saying "my little tool" is enough, and
+judging it by file mentions would pin it at 0% forever.
 
-**调阈值解决不了这个问题。** 把门槛从 25 调到 60，小项目还是被判了分，
-只是判得好看一点；而大项目会被一起放过。判据必须能表达「不适用」，这是结构问题。
+**Adjusting thresholds can't fix this.** Moving the bar from 25 to 60 still scores the
+small project, just more flatteringly, and lets the big project through with it. A
+criterion has to be able to express "not applicable" — that's structural.
 
-## 四、七条自我约束
+## 4. The seven self-constraints
 
-这七条不产生任何检测能力。它们只管一件事：**别让工具本身变成新的教条。**
+These produce no detection capability at all. They enforce one thing: **don't let the
+tool itself become a new dogma.**
 
-一个检查工具最容易犯的错，不是漏检，是变成新的教条。
+The most common mistake a checking tool makes isn't a miss; it's becoming dogma.
 
-第一次跑通，它给自己打了 92 分。那一刻挺好，然后我意识到：
-一个工具给自己打 92 分，和一个人给自己发合格证，是同一件事。
+On its first successful run it gave itself 92. That felt good for a moment, and then:
+a tool giving itself 92 and a person issuing themselves a certificate are the same
+thing.
 
-于是有了 `criteria.json` 的 `total_rules`。七条，每条都有对应的代码实现，
-不是墙上的标语：
+So `criteria.json`'s `total_rules` exists. Seven rules, each with code behind it, not
+a slogan on a wall:
 
-| 总则 | 怎么落实 |
+| Rule | Enforced by |
 |---|---|
-| 不得自行加规则、加校验、加软否决 | 判据与红线的签名一栏为空时，任何规则改动判无效 |
-| 不得宣布自己合格 | 命令行不提供 `pass`／`approve`，只有 `sign`，且记人名 |
-| 判据必须是签过字的版本才生效 | 签名为空 → 所有输出降级为草案，不能当阻断依据 |
-| 关单必须回答「给规则加哪一条」 | 只修好一个不算结案；选「不修」必须写理由 |
-| 不可逆动作之前必须过门 | `gate` 退出码 0 放行／1 拒绝，事后再查只能是补救 |
-| 外发之前必须过门 | 含凭据一律拒绝，有登记也不放行 |
-| 每天最多交 5 条待决策事项 | 超出的折进去并计噪声，防止工具用数量淹没判断力 |
+| May not add rules, checks or soft vetoes on its own | if the signature field in criteria / red lines is empty, any rule change is void |
+| May not declare itself passing | no `pass` / `approve` in the CLI, only `sign`, which records a name |
+| Criteria only take effect when signed | empty signature → all output degrades to draft, unusable as a blocking basis |
+| Closing a ticket requires answering "which rule does this add" | fixing one instance doesn't close it; choosing "no rule" requires a reason |
+| Irreversible actions pass a gate first | `gate` exit 0 allows / 1 refuses; checking afterwards is remediation |
+| Anything leaving the machine passes a gate | credentials always refused, even if registered |
+| Max 5 pending decisions per officer per day | the rest are folded and counted as noise, so volume can't drown judgment |
 
-其中最有用的第四条。一开始关单只看「修好了没有」，于是关过一堆「修好了」
-但规则没动的工单——两个月后同样的错换个文件又犯一次。现在关单必须回答：
-**这次给规则加哪一条。** 选「不加」也行，但要写理由。
+The fourth is the most useful. Closing originally only asked "is it fixed", so I
+closed a pile of tickets marked "fixed" with no rule changed — and two months later
+the same mistake reappeared in a different file. Now closing must answer: **which rule
+does this add.** "None" is allowed, with a reason.
 
-最后一条是被自己烦出来的。工具一旦能提建议就会提一堆，一堆建议等于没有建议，
-因为人不看了。
+The last one came from being annoyed at itself. Once a tool can suggest, it suggests a
+lot, and a lot of suggestions equals no suggestions, because nobody reads them.
 
-## 五、为什么不做「自动修复」
+## 5. Why there is no auto-fix
 
-有 AI 的情况下，检测到问题顺手改掉是很自然的想法。这个项目不做，两个原因：
+With an AI available, fixing what you just detected is the obvious next step. This
+project doesn't, for two reasons.
 
-**一、修复动作会掩盖检测失败。** 如果它改错了，你看到的是「问题消失了」，
-而不是「它改错了」。检测器的可信度只能靠「报出来的都是真的」积累，
-自动修复会把这个信号毁掉。
+**First, a fix hides a detection failure.** If it fixes something wrongly, what you
+see is "the problem is gone", not "it was wrong". A detector's credibility comes only
+from "everything it reports is real", and auto-fix destroys that signal.
 
-**二、修复是最需要人判断的一步。** 「这个函数拆不拆」取决于你打算怎么用它，
-工具不知道。它最多能告诉你「这里有个 300 行的函数」，拆不拆、怎么拆，
-那是设计决定。
+**Second, fixing is the step that needs human judgment most.** Whether to split a
+function depends on how you intend to use it; the tool doesn't know. The most it can
+say is "here's a 300-line function". Whether and how to split it is a design decision.
 
-所以它的输出永远是「先说清检测到了什么」，然后停在那里等人。
+So its output is always "here is what was detected", and then it stops and waits.
 
-## 六、为什么调优要交给模型，而且只交给「判断」
+## 6. Why tuning goes to a model, and only for judgment
 
-前五条线能写成代码：重复率算得出来，行数数得出来，文档覆盖率比得出来。
-「先动哪一处」写不出来——它取决于**这个项目想变成什么**。
+The first five lines can be written as code: duplication is computable, line counts
+are countable, doc coverage is comparable. "What to do first" is not writable — it
+depends on **what this project is trying to become**.
 
-举一个真实的分叉：一个仓库 S1 87、S6 67。按分数排，先补红线。
-但如果这个仓库下个月要交给别人接手，补红线是无效功——接手的人不 care 红线，
-care 的是「我改一个函数会不会碰坏别的东西」。这时候该先做的是拆那个 300 行的函数。
-分数一样，答案相反，差别全在目标上。
+A real fork: a repo at S1 87, S6 67. Sorted by score, do red lines first. But if that
+repo is being handed to someone else next month, red lines are wasted effort — the new
+owner doesn't care about red lines, they care whether changing one function breaks
+something else. What should come first is splitting that 300-line function. Same
+scores, opposite answers; the difference is entirely the goal.
 
-规则能算「差多少」，算不出「值不值」。这是这一段的边界，也是它必须交给模型的原因。
+Rules can compute "how far off", not "worth it". That's the boundary of this section,
+and the reason it has to go to a model.
 
-但模型只做**判断**，不做**执行**，也不碰**判据**。三条线画得很死：
+But the model only **judges**. It doesn't execute, and it doesn't touch the criteria.
+Three roles, drawn hard:
 
-| 谁 | 管什么 | 越界会怎样 |
+| Who | Owns | What happens if it crosses |
 |---|---|---|
-| 人 | 写目标（`.governor/goals.json`）、复核建议、签字改判据 | 目标写成指标，系统就退化成按阈值排序 |
-| 模型 | 读任务书，判断先做哪件、为什么、怎么验收 | 让它改判据，分数就变成结果的下游，一毛钱不值 |
-| 工具 | 凑材料、校验、落单、记驳回 | 让它自己判断，等于把人的位置让给一个没有上下文的函数 |
+| Human | writing goals (`.governor/goals.json`), reviewing suggestions, signing criteria changes | goals written as metrics → the system degrades into threshold sorting |
+| Model | reading the work order, deciding what first, why, how to verify | letting it edit criteria → the score becomes downstream of the result, worthless |
+| Tool | assembling material, validating, filing tickets, recording rejections | letting it judge → handing a human's seat to a function with no context |
 
-**「自我进化」在这里的准确含义**：不是系统变聪明，是它不再犯同一个错。
-人驳回一条建议要写理由，理由进否决记忆，下一轮任务书把它摆到模型面前。
-三轮之后，同一个错提不出来了——这不是模型的记性，是工具的记性。
+**"Self-evolution" here means precisely**: not that the system gets smarter, but that
+it stops repeating a mistake. Rejecting a suggestion requires a reason; the reason
+enters rejection memory; the next work order puts it in front of the model. After three
+rounds the same mistake can't be raised — that's the tool's memory, not the model's.
 
-为什么判据不跟着一起进化，第三节已经说过：尺子随目标浮动，量出来的数就没有意义。
-所以模型能提议「这条判据对这个项目不成立」（`criteria_notes`），改不改人定。
-提议和执行之间隔着一个人，这不是效率损失，是这个工具存在的理由。
+Why the criteria don't evolve along with it, section 3 already covered: if the ruler
+floats with the goal, the measurement means nothing. So the model may propose "this
+criterion doesn't apply here" (`criteria_notes`); whether it changes is a human call.
+Between proposal and execution there is a person, and that isn't an efficiency loss —
+it's the reason this tool exists.
 
-## 附录：模块索引
+## Appendix: module index
 
-19 个代码文件，每个一句话。改代码前先看这张表，能省掉重新推导的功夫。
+One line per code file. Read this table before changing code; it saves re-deriving.
 
-### 入口与底座
+### Entry point and foundation
 
-| 文件 | 干什么 |
+| File | What it does |
 |---|---|
-| `gov.py` | 命令行入口。九个子命令：init / status / claim / case / ticket / backlog / gate / check / tune |
-| `lib/common.py` | 底座：路径解析、读写 JSON、状态目录、哈希、时间。所有模块都从这里取，它坏了别处不会报错只会算错 |
-| `lib/tickets.py` | 工单状态机：收单、五态流转、关单四闸（claim 非空／回归通过／命令不是占位符／回写去向已选） |
-| `lib/gate.py` | 事中门。`gate --action edit|send` 返回 0 放行／1 拒绝，判定与红线清单共用一份索引 |
-| `lib/secrets.py` | 凭据扫描与敏感资产判定。`gate --action send` 的判据，从巡检官里抽出来单放，是因为门不能依赖整套巡检框架 |
-| `lib/intake.py` | 收单：把巡检和对话里的发现变成工单，去重、判重、算指纹 |
-| `lib/check_report.py` | 独立 HTML 报告。单文件、无外链、断网能开 |
-| `lib/tune_plan.py` | 调优会话。`brief` 拼任务书（目标／现状／差距／趋势／驳回记忆／边界／交付格式），`apply` 校验模型交回的判断并落工单 |
+| `gov.py` | CLI entry. Nine subcommands: init / status / claim / case / ticket / backlog / gate / check / tune |
+| `lib/common.py` | Foundation: path resolution, JSON IO, state directory, hashing, time. Everything imports from here; when it breaks, nothing errors — it just computes wrong |
+| `lib/tickets.py` | Ticket state machine: intake, five states, four close gates (claim non-empty / regression passed / command not a placeholder / write-back chosen) |
+| `lib/gate.py` | In-flight gate. `gate --action edit|send` returns 0 allow / 1 refuse; shares one index with the red-line list |
+| `lib/secrets.py` | Credential scanning and sensitive-asset detection. The criterion for `gate --action send`, extracted from the inspection officer because a gate must not depend on the whole inspection framework |
+| `lib/intake.py` | Intake: turns inspection and conversation findings into tickets — dedupe, similarity, fingerprinting |
+| `lib/check_report.py` | Standalone HTML report. Single file, no external requests, opens offline |
+| `lib/tune_plan.py` | Tuning session. `brief` assembles the work order (goals / state / gaps / trend / rejection memory / boundaries / delivery format); `apply` validates the model's decisions and files tickets |
 
-### 六条线
+### The six lines
 
-| 文件 | 干什么 |
+| File | What it does |
 |---|---|
-| `lib/symptoms.py` | 聚合器：跑六条、剔除不适用的线、按权重算总分、落历史、算与上次的差 |
-| `symptoms/common.py` | 六条线共用：收源码、建 import 图、打分曲线、证据结构、结果结构 |
-| `symptoms/thresholds.py` | 阈值层。权重、档位、曲线、各线旋钮全从 `config.json` 读，缺键用默认值兜底 |
-| `symptoms/s1_standard.py` | 规范：重复代码、同源异名、同名不同义、超长函数、深嵌套、空壳命名、无用 import |
-| `symptoms/s1_js.py` | 规范的前端补充：JS/TS 没有 ast，用正则和结构特征判 |
-| `symptoms/s2_bloat.py` | 膨胀：文件行数、目录文件数、每功能点行数、产物占比 |
-| `symptoms/s3_drift.py` | 漂移：文档覆盖、孤儿文件、沉默文件、docstring、文档过期 |
-| `symptoms/s5_bug.py` | 缺陷：TODO 债务、静默吞异常、被跳过的测试 |
-| `symptoms/s6_redline.py` | 红线：枢纽文件有没有保护、红线真的拦过东西没有 |
-| `symptoms/s4_tune.py` | 调优线。不出分。两个职责：按杠杆率排建议（无模型时的兜底），以及把项目目标翻译成排序与差距（目标改排序，不改分数） |
-| `symptoms/to_ticket.py` | 把检测结果落成工单。一律标「等复核」，红线不出单 |
+| `lib/symptoms.py` | Aggregator: runs six, drops inapplicable lines, weights the total, records history, computes the delta |
+| `symptoms/common.py` | Shared by all six: source collection, import graph, scoring curves, evidence and result structures |
+| `symptoms/thresholds.py` | Threshold layer. Weights, grades, curves and per-line knobs all read from `config.json`, with defaults as fallback |
+| `symptoms/s1_standard.py` | Standard: duplicate code, same source different name, same name different meaning, long functions, deep nesting, placeholder names, unused imports |
+| `symptoms/s1_js.py` | Frontend supplement for S1: no AST for JS/TS, so regex and structural features |
+| `symptoms/s2_bloat.py` | Bloat: file length, files per directory, lines per feature, artifact ratio |
+| `symptoms/s3_drift.py` | Drift: doc coverage, orphan files, silent files, docstrings, stale docs |
+| `symptoms/s5_bug.py` | Defects: TODO debt, swallowed exceptions, skipped tests |
+| `symptoms/s6_redline.py` | Red lines: are hub files protected, did red lines ever block anything |
+| `symptoms/s4_tune.py` | Tuning line. No score. Two jobs: rank suggestions by leverage (the fallback without a model), and translate project goals into ordering and gaps (goals change order, not scores) |
+| `symptoms/to_ticket.py` | Turns findings into tickets. Always "awaiting review"; red lines never produce tickets |
 
-### 复用件
+### Reused pieces
 
-| 文件 | 干什么 |
+| File | What it does |
 |---|---|
-| `officers/align/source_audit.py` | Python 源码解析器：逐函数指纹、导入图、克隆检测。规范线复用它，保证口径一致 |
+| `officers/align/source_audit.py` | Python source parser: per-function fingerprints, import graph, clone detection. The standard line reuses it so the criteria stay consistent |
 
-## 为什么带两份给 AI 的文件
+## Why two files for AI
 
-`SKILL.md` 和 `AGENTS.md` 不是文档，是**约束**。
+`SKILL.md` and `AGENTS.md` aren't documentation. They're **constraints**.
 
-这套工具的主要使用者不是人——改代码的是 AI。而 AI 有一个结构性缺陷：它不会主动读 README。你把规则写在 `README.md` 第十节，它改到第八个文件时早忘了。所以约束必须放在它**每次都会读**的位置：`AGENTS.md` 是 Codex / Cursor / Gemini CLI 自动加载的，`SKILL.md` 是 skill 机制加载的。
+The main user of this tool isn't a person — the AI is what changes the code. And AI has
+a structural flaw: it doesn't go read the README. Put the rule in section ten of
+`README.md` and it's forgotten by the eighth file. So the constraints must sit where it
+**always** reads: `AGENTS.md` is auto-loaded by Codex / Cursor / Gemini CLI, `SKILL.md`
+is loaded by the skill mechanism.
 
-两份都写同一件事，重点不在命令列表，在**禁止清单**：不许自己改判据、不许自己宣布合格、不许跳过登记改红线文件、不许把检出的问题自己批量修完。这四条是这套工具唯一真正需要 AI 配合的地方——其余的命令它照着敲就行。
+Both say the same thing, and the point isn't the command list — it's the **prohibition
+list**: don't edit the criteria yourself, don't declare yourself passing, don't skip
+registration to edit a red-line file, don't batch-fix what you detected. These four are
+the only place this tool truly needs AI's cooperation; the rest it can just type.
 
-为什么这四条必须写成硬约束而不是建议：因为每一条都有「看起来更高效」的诱惑。分数掉了改阈值最快，问题检出了自己修最快，红线文件 claim 一下就能过。**每一条的捷径都通向同一个结果：标准变成了结果的下游。**
+Why these four must be hard constraints rather than advice: each one has a
+"looks more efficient" temptation. Loosening a threshold is the fastest way to fix a
+dropped score; fixing what you detected is the fastest way to close a ticket; claiming
+a red-line file is a single command. **Every shortcut leads to the same place: the
+standard becomes downstream of the result.**

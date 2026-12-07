@@ -1,64 +1,78 @@
-# 治理器 · code-governor
+# code-governor
 
-[![体检](https://github.com/abrahamchu1/code-governor/actions/workflows/check.yml/badge.svg)](https://github.com/abrahamchu1/code-governor/actions/workflows/check.yml)
+[![check](https://github.com/abrahamchu1/code-governor/actions/workflows/check.yml/badge.svg)](https://github.com/abrahamchu1/code-governor/actions/workflows/check.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org)
 
-> AI 写的代码，改完你还看得懂吗。
+**English** · [中文](README.zh-CN.md)
 
-vibe coding 出的问题几乎全是慢性病：没有哪一天突然崩，只是每天退一点点。
-所以它不做判卷，做保健——定期量六个指标，记下每次的数，看哪条在退。
+> AI wrote it. Can you still read it?
 
-静态检查告诉你「这段代码有问题」。治理器多回答一个问题：**这段代码的标准被改过没有。**
+Nearly everything that goes wrong in vibe coding is chronic, not acute. Nothing
+breaks on any given day — it slips a little every day, and no single slip is worth
+stopping for. So this doesn't grade you. It runs a health plan: six indicators,
+measured on a schedule, so you can see which one is sliding.
 
-它记基线、记每次分数、记你驳回过什么。因为 AI 改代码最危险的不是写错，
-是把判据一起改了还自圆其说。
+Static analysis tells you "this code has a problem." code-governor also answers
+a second question: **has the standard itself been quietly changed?**
+
+It keeps baselines, every score, and everything you've rejected — because the
+dangerous thing an AI does isn't writing a bug. It's rewriting the criteria and
+explaining it away convincingly.
 
 ```
-  体检 D:/我的项目
-  总分 74 ／ 100 · 尚可
+  check D:/my-project
+  score 74 / 100 · fair
 
-       症状        得分  结论
-  ----------------------------------------------------------------------------
-  S1   规范        65  156 个源文件／829 个函数：2 处 import 了没用（同类共 5 处）
-  S2   膨胀       100  单文件最大 312 行，没有一个超过 800 行
-  S3   漂移        88  文档提到过 150 个文件（覆盖 96%）；3 个改了代码没动文档
-  S5   缺陷        92  代码里 0 处 TODO／静默吞异常 0 处
-  S6   红线        25  这个仓库没有任何红线清单：156 个 .py 全都可以被随意改写
+       symptom     score  finding
+  ------------------------------------------------------------------------
+  S1   standard     65  156 files / 829 functions: 2 unused imports (5 total)
+  S2   bloat       100  largest file 312 lines, none over 800
+  S3   drift        88  docs mention 150 files (96% coverage); 3 changed without docs
+  S5   defects      92  0 TODO / 0 swallowed exceptions
+  S6   red lines    25  no red-line list: all 156 .py files are freely rewritable
 
-  先做这三件
-  ----------------------------------------------------------------------------
-  1. 统一 43 个文件的命名：87 处空壳名（tmp／data／val 这类）先改掉
-     坐标：lib/docs_page.py:96
+  do these three first
+  ------------------------------------------------------------------------
+  1. Rename 43 files: 87 placeholder names (tmp/data/val) first
+     at lib/docs_page.py:96
 ```
+
+<sub>Output translated above for readability. The CLI prints Chinese today —
+`--lang en` is the top item on the roadmap. Codes (S1–S6), JSON keys and file
+paths are already language-neutral.</sub>
 
 ---
 
-## 它为什么不是又一个 linter
+## Why it isn't another linter
 
-SonarQube、CodeQL、GitHub Code Quality 都在回答「**按当前规则，这段代码好不好**」。
-这个问题它们比你做得好，别在这条路上跟它们比。
+SonarQube, CodeQL and GitHub Code Quality all answer "**by the current rules, is
+this code good?**" They're better at that than this is. Don't compete there.
 
-而且它们大多**只回答一次**：此刻合不合规则。至于比上个月好了还是差了，
-那得你自己去比。治理器问的是另外两个问题——**你有没有在退**，**规则本身有没有被悄悄改过**。
+They also mostly answer **once**: is it compliant right now? Whether it's better
+or worse than last month is left to you. code-governor asks two other questions —
+**are you sliding**, and **has the rulebook been quietly edited**.
 
-第二个问题的区别，在你和 AI 一起写代码时才会显出来。AI 改完算法，报告写得通顺，
-测试跟着改绿，文档跟着改对——三层互相印证，全套自圆其说。你读一遍看不出问题，
-因为每一行都合理。只有跨时间、跨版本比对，才能发现标准被动过。
+The second one only shows up when you write code with an AI. The AI changes an
+algorithm; the report reads fine; the tests go green because the tests were
+updated; the docs now match the code. Three layers corroborating each other, all
+internally consistent. You read it and find nothing, because every line is
+reasonable. Only a comparison across time and versions shows that the standard
+moved.
 
-所以它做的是记账，不是检查：
+So what it does is bookkeeping, not inspection:
 
-| 它记什么 | 用来回答 |
+| It records | To answer |
 |---|---|
-| 文件哈希基线 | 这个文件从什么时候开始就不是原来那个了 |
-| 每次体检的分数 | 改完之后到底好了没有，还是只是看起来好了 |
-| 你驳回过的建议 | 哪些是假警报，别再拿同样的理由烦你 |
-| 闸门命中记录 | 红线到底拦过东西没有，还是只是挂在那里 |
+| File hash baseline | since when has this file not been the original |
+| Every check score | did it actually get better, or only look better |
+| Suggestions you rejected | which were false alarms — don't bring them up again |
+| Gate hit log | did the red lines ever block anything, or are they decoration |
 
-## 三十秒跑一遍
+## Thirty seconds
 
-只依赖 Python 标准库，装了 Python 就能跑。桌面面板额外需要 PySide6（可选）。
-
-运行这三行：
+Standard library only, Python 3.9+. The desktop panel additionally needs PySide6
+(optional).
 
 ```bash
 git clone https://github.com/abrahamchu1/code-governor.git
@@ -66,253 +80,309 @@ cd code-governor
 python gov.py check /path/to/your/project
 ```
 
-不需要配置文件，不需要先「导入工程」，不需要它是 git 仓库。
-对任意目录都能跑——包括你刚用 AI 生成出来、还没想好叫什么的那个文件夹。
+No config file, no "import project" step, not even a git repo. It runs on any
+directory — including the folder an AI just generated and you haven't named yet.
 
-想要一份能发给别人的报告：
+Want a report you can send someone:
 
 ```bash
 python gov.py check /path/to/your/project --html
-# → reports/体检-<工程名>.html　单文件、无外链、断网能开
+# → reports/体检-<project>.html   single file, no external requests, opens offline
 ```
 
-## 灵魂：一份 vibe coding 保健计划
+## The soul: a health plan for vibe coding
 
-每天只退一点点：这个函数长了两行、那个文件多出一份拷贝、文档落后了一个版本。
-每一处都不值得停下来修，于是都不修。等你发现改不动了，回头看是一百个
-「当时先这样」叠起来的。慢性病不疼，但它一直在长。
+Every day it slips a little: this function grows two lines, that file gains a
+copy, the docs fall a version behind. No single one is worth stopping for, so you
+don't stop. By the time you notice you can't move the code anymore, you're
+looking at a hundred "we'll fix it later"s stacked on each other. Chronic doesn't
+hurt. It just keeps growing.
 
-所以它给的不是一份体检报告，是一份保健计划：定期量六个指标，哪条在退就收拾哪条。
+So what you get isn't a checkup report — it's a health plan: measure six
+indicators on a schedule, and deal with whichever one is sliding.
 
-保健和体检报告的区别只在两个字：**一次**和**一直**。体检报告给你一个结论，
-你读完就放下；保健计划给你几个数，三十天后还能拿它跟今天比。
+The difference between the two is one word: **once** versus **ongoing**. A checkup
+gives you a verdict and you put it down. A health plan gives you a few numbers you
+can still compare against today's, thirty days later.
 
-### 六个指标
+### The six indicators
 
-这六个不是六个功能，是同一件事的六个面：**AI 改完的东西，你还敢不敢再改。**
+These aren't six features. They're six faces of one question: **after the AI is
+done, do you still dare to change it?**
 
-| 指标 | 你什么时候会觉得疼 | 量的是什么 |
+| Indicator | When it starts to hurt | What gets measured |
 |---|---|---|
-| **规范** | AI 越写越像一坨，同一个功能三个实现 | 重复代码、超长函数、深嵌套、空壳命名、同名不同义 |
-| **膨胀** | 单个文件大到 AI 一次读不完，改 A 崩 B | 文件行数、目录文件数、模块职责是否发散 |
-| **漂移** | 文档说一套、配置写一套、代码是第三套 | 文档覆盖、孤儿文件、公开函数有没有一句话说明、改了代码没动文档 |
-| **缺陷** | 出了问题查不到原因，因为错误被悄悄吞了 | TODO 债务、静默吞异常、被跳过的测试 |
-| **红线** | 几个关键文件被 AI 随手改了，你事后才发现 | 枢纽文件有没有保护、红线真的拦过东西没有 |
-| **调优** | 知道该改，但不知道先改哪个；改完也不知道有没有变好 | 读你写的目标，定期自查，由模型判断先动哪一处、为什么、怎么算改完；判断落成工单，人复核 |
+| **Standard** | Everything starts to look the same; one feature, three implementations | duplicate code, long functions, deep nesting, placeholder names, same name different meaning |
+| **Bloat** | A file got too big for the AI to read in one pass; fixing A breaks B | file length, files per directory, whether a module is doing too many things |
+| **Drift** | The docs say one thing, the config another, the code a third | doc coverage, orphan files, public functions with no one-line description, code changed but docs not |
+| **Defects** | You can't find out why something broke, because the error was swallowed | TODO debt, silently swallowed exceptions, skipped tests |
+| **Red lines** | A few critical files got edited in passing and you found out later | are hub files protected; have the red lines ever actually blocked anything |
+| **Tuning** | You know things should change but not which first; and after changing, whether it got better | reads your goals, re-checks on a schedule, has a model decide what to do first, why, and how you'll know it's done; decisions become tickets a human reviews |
 
-前五条各给一个分数，按权重算总分。第六条不出分——它是**动作**，不是状态。
+The first five get a score, weighted into a total. The sixth doesn't — it's an
+**action**, not a state.
 
-**分数不是及格线，是体重秤。** 90 分不代表代码好，只代表这六个指标这周没退。
-能让你采取行动的从来不是「总分 74」，是「S1 从 65 掉到 58，掉在重复代码」。
-每次跑都往 `state/check_history.jsonl` 落一行，就是为了算这个差。
+**The score isn't a pass mark, it's a scale.** 90 doesn't mean the code is good;
+it means none of the six slid this week. What lets you act is never "74 total" —
+it's "S1 went 65 → 58, and the drop is duplicate code". Every run appends a line
+to `state/check_history.jsonl` precisely so that difference can be computed.
 
-**第一次跑会很难看，这是正常的。** 历史欠账全在明面上，分数低不代表你做得差，
-代表你终于看见了。这份东西的价值不在第一天的分数，在你第二十天还愿意跑它。
+**The first run looks bad. That's expected.** All the accumulated debt is suddenly
+visible; a low score doesn't mean you did badly, it means you can finally see it.
+The value isn't in day one — it's in whether you still run it on day twenty.
 
-## 调优：让系统按你的目标自己找活干
+## Tuning: the system finds its own work
 
-前五条线是尺子，量完给你一个数。但「先动哪一处」不是尺子能回答的：
-同样是差 10 分，一处是 40 行重复代码，一处是缺一句 docstring，杠杆能差十倍；
-而杠杆取决于**这个项目想变成什么**——那是目标，不是指标。
+The first five are rulers. They give you a number. But "what to fix first" isn't
+something a ruler can answer: two projects can both be 10 points short, one
+because of 40 lines of duplication and the other because of a missing docstring —
+the leverage differs by an order of magnitude. And leverage depends on **what this
+project is trying to become**. That's a goal, not a metric.
 
-所以调优这一段交给模型判断，不由阈值排序。整个闭环：
+So tuning is a model's job, not a threshold's. The loop:
 
 ```
-你写目标            .governor/goals.json
+you write goals         .governor/goals.json
      ↓
-定期自查            gov.py check（分数、差距、趋势）
+periodic self-check     gov.py check (scores, gaps, trend)
      ↓
-模型诊断            gov.py tune brief → 模型读 → 交回 JSON
+model diagnoses         gov.py tune brief → model reads → returns JSON
      ↓
-建议落单            gov.py tune apply plan.json（全部挂「等复核」）
+decisions → tickets     gov.py tune apply plan.json (all marked "awaiting review")
      ↓
-你复核 → 改 → 下一轮自查验证 → 目标推进
+you review → change → next check verifies → goals move forward
 ```
 
-**第一步：写目标。** 放在项目里，跟着项目走，不跟着工具走：
+**Step 1: write goals.** They live in the project and travel with the project,
+not with the tool:
 
 ```json
 {
-  "mission": "三个月内要能交给别人接手",
+  "mission": "hand this off to someone else within three months",
   "scores": {"s1": 90, "s3": 95},
-  "items": {"静默吞异常": 0}
+  "items": {"silently swallowed exceptions": 0}
 }
 ```
 
-`scores` 按线给目标分，`items` 按指标点名要多少（指标名在体检报告的差距里能看到）。
-不写也能用，只是模型只能按「普遍意义上的健康」判断。
+`scores` sets a target per line; `items` names a metric you want at a specific
+value (metric names are visible in the gaps section of the report). Both are
+optional — without them the model can only judge by "healthy in general terms".
 
-**第二步：让模型看现状。** `tune brief` 出一份任务书，里面是目标、六线现状、
-差距明细（已达标的会剔掉）、趋势、没结的工单、**你驳回过什么**，以及它不能做什么。
+**Step 2: show the model the state.** `tune brief` writes a work order: goals,
+current state of all six lines, gap detail (already-met items removed), trend,
+open tickets, **what you've rejected before**, and what it may not do.
 
 ```bash
 python gov.py tune brief --out .governor/brief.md
 ```
 
-把这份交给 Claude、Cursor 或者任何模型，它按最后一节的格式交回一个 JSON。
+Hand that to Claude, Cursor or any model; it returns a JSON in the format
+described in the last section of the brief.
 
-**第三步：收回来。** `apply` 会校验——路径不存在的打回、没写验收的打回、
-超过 5 件的只收前 5 件。建出来的单全部挂「等复核」，你可以点头也可以驳回。
+**Step 3: take it back.** `apply` validates: paths that don't exist are rejected
+(the whole item, not just the coordinate), entries with no acceptance criteria are
+rejected, and past 5 items only the first 5 are kept. Everything it creates is
+marked "awaiting review" — you approve or reject.
 
 ```bash
 python gov.py tune apply plan.json
-python gov.py ticket block T-0007 --as ready   # 点头，这单才算接下
+python gov.py ticket block T-0007 --as ready   # approve; only now is it taken on
 ```
 
-**进化发生在哪。** 不是系统变聪明了，是它**不再犯同一个错**：你驳回一条建议要写理由，
-理由进否决记忆，下一轮任务书会把它摆到模型面前——同一件事它不会再提第二遍。
+**Where "evolution" happens.** Not in the system getting smarter. In it **no longer
+repeating the same mistake**: rejecting a suggestion requires a reason, the reason
+goes into rejection memory, and the next work order puts it in front of the model —
+so the same suggestion can't come back a second time.
 
-这也是为什么判据不跟着一起进化。分数是尺子，尺子随目标浮动，分数就一毛钱不值了。
-模型可以提议「这条判据对这个项目不成立」（写在 `criteria_notes` 里），改不改你定。
+That's also why the criteria don't evolve with it. The score is a ruler; if the
+ruler floats with the goal, the number is worthless. The model may propose "this
+criterion doesn't apply to this project" (in `criteria_notes`); whether to change
+it is your call.
 
-**怎么做到「定期」。** 仓库里带了 `.github/workflows/check.yml`：push 就跑，
-每周一也跑一次，结果写进 Actions 的 job summary，调优任务书存成 artifact。
-分数低于 80 才失败——门槛不是「多少分算好」，是「别烂穿」，定太高会天天红，
-天天红等于没有红。
+**How "periodic" works.** The repo ships `.github/workflows/check.yml`: runs on
+push, and again every Monday, writes results into the Actions job summary and the
+tuning work order as an artifact. It only fails below 80 — the threshold isn't
+"what counts as good", it's "don't rot through". Set it higher and it's red every
+day, and red every day means no red at all.
 
-自己的项目要用，把这一个文件抄进 `.github/workflows/` 就行，不用改。
-本机定时也够：`0 9 * * * cd /你的项目 && python gov.py check`。
+To use it on your own project, copy that one file into `.github/workflows/`. No
+edits. On a single machine cron is enough:
+`0 9 * * * cd /your/project && python gov.py check`.
 
-## 它怎么管住自己
+## How it keeps itself honest
 
-上面是「它怎么帮你」，这一段是「它怎么管住自己」。
+The above is how it helps you. This part is how it restrains itself.
 
-治理工具最容易犯的错不是漏检，是变成新的教条：判据一旦不可质疑，它就只是个
-更啰嗦的规矩本，而你还得听它的。这类工具失效的方式也很具体——**它开始替你判断，
-而它的判断没有代价**：判错了你不疼，于是慢慢就不看了。
+The most common failure of a governance tool isn't missing a bug — it's becoming a
+new dogma. Once the criteria are beyond question, it's just a more verbose
+rulebook you're still obliged to obey. The failure mode is specific: **it starts
+deciding for you, and its decisions cost it nothing.** When it's wrong you don't
+feel it, so you gradually stop reading.
 
-七条，写在 `criteria.json` 的 `total_rules` 里，每条都有对应的代码实现，
-不是墙上的标语：
+Seven constraints, in `criteria.json`'s `total_rules`, each with code behind it
+rather than a poster on the wall:
 
-| 约束 | 怎么落实 |
+| Constraint | Enforced by |
 |---|---|
-| 不得自行加规则、加校验、加软否决 | `criteria.json`／`redlines.json` 的签名一栏为空时，任何规则改动判无效 |
-| 不得宣布自己合格 | `gov.py` 不提供 `pass`／`approve` 子命令，只有 `sign`，且记人名 |
-| 判据必须是签过字的版本才生效 | 签名为空 → 所有输出降级为草案，不得作为阻断依据 |
-| 关单必须回答「给规则加哪一条」 | 只修好一个不算结案；选「不修」必须写理由 |
-| 不可逆动作之前必须过门 | `gate` 退出码 0 放行／1 拒绝，事后再查只能是补救 |
-| 外发之前必须过门 | 含凭据一律拒绝，有登记也不放行 |
-| 每个官每天最多交 5 条待决策 | 超出的折进去并计噪声，防止工具用数量淹没判断力 |
+| May not add rules, checks or soft vetoes on its own | if the signature field in `criteria.json` / `redlines.json` is empty, any rule change is void |
+| May not declare itself passing | `gov.py` has no `pass` / `approve`; only `sign`, which records a name |
+| Criteria only take effect when signed | empty signature → all output degrades to draft, unusable as a blocking basis |
+| Closing a ticket requires answering "which rule does this add" | fixing one instance doesn't close it; choosing "no rule" requires a reason |
+| Irreversible actions pass a gate first | `gate` exit 0 allows / 1 refuses; checking afterwards is remediation, not protection |
+| Anything leaving the machine passes a gate | credentials are always refused, even if registered |
+| Max 5 pending decisions per officer per day | the rest are folded and counted as noise, so the tool can't drown judgment in volume |
 
-**AI 建议只到工单，不自己决定修不修。** 体检检出的每一条都标「等复核」，
-人看完点头才动。红线是人的判断，工具不生成红线。
+**AI suggestions stop at the ticket.** Every finding is marked "awaiting review";
+nothing moves until a human agrees. Red lines are a human judgment — the tool
+never generates them.
 
-它检查自己现在是 90 分（S1 88／S2 100／S3 100／S5 92／S6 67）。差的那 10 分：
+It scores itself 90 right now (S1 88 / S2 100 / S3 100 / S5 92 / S6 67). The
+missing 10:
 
-- **S6**：3 条红线只护住 7 个文件。有三个模块各被 2 个文件引用，但不算枢纽——
-  红线不该为了满分把所有文件都圈进去，那是把红线变成装饰。
-- **S1**：15 处长函数（最长一个 432 行）、34 处深嵌套（最深 7 层）、命名问题覆盖
-  18% 的文件。这些都是真的，改得动，只是还没改。
+- **S6**: 3 red lines covering 7 files. Three modules are each imported by 2 files
+  but aren't hubs — a red line shouldn't fence in everything just to reach 100;
+  that turns red lines into decoration.
+- **S1**: 15 long functions (longest 432 lines), 34 deep-nesting sites (deepest 7
+  levels), naming issues in 18% of files. All real, all fixable, none fixed yet.
 
-它自己把这些报出来了，没有藏——一个报不出自己缺点的检查器，报别人的缺点也不可信。
+It reports these itself, unedited. A checker that can't report its own weaknesses
+isn't credible when it reports yours.
 
-## 红线那一栏为什么经常是空的
+## Why the red-line column is often empty
 
-你可能会看到 S6 得 25 分，或者显示「—」。这不是没做完：
+You may see S6 at 25, or "—". Neither means unfinished:
 
-- **「—」**：项目文件太少（默认 10 个以下），谈不上「改一处波及一片」。
-  这条线对它不成立，不参与打分——给小项目打 25 分等于说它做得很差，是假的。
-- **25 分**：项目够大，但确实一条红线都没有。枢纽文件被谁都能改，这是真缺口。
+- **"—"**: the project has too few files (default: under 10) for "change one thing,
+  break a dozen" to mean anything. The line doesn't apply, so it doesn't score —
+  giving a small project 25 would be saying it did badly, which is false.
+- **25**: the project is big enough, and there really is no red-line list. Hub files
+  are open to anyone. That's a real gap.
 
-红线清单要人写，工具不会替你决定「哪些文件不能动」。这是刻意的：
-一个会自己给自己上闸门的工具，是这套东西最危险的失效方式。
+The red-line list is written by a human; the tool won't decide for you which files
+must not be touched. That's deliberate: a tool that installs its own gate is the
+most dangerous way this kind of thing fails.
 
-## 想长期用：接一个工程进来
+## For long-term use: adopt a project
 
-三十秒那条路是「查一次就走」。想让它长期盯着，需要把工程导入：
+The thirty-second path is "check once and leave". To have it watch a project, adopt
+it:
 
 ```bash
-# 1. 编辑 redlines.json：写清哪些文件不能动、为什么不能动
-# 2. 封基线：把受保护文件此刻的指纹记下来
+# 1. edit redlines.json: which files must not move, and why
+# 2. seal the baseline: fingerprint the protected files as they are now
 python gov.py init
-# 3. 之后要动它们，先登记——登记过的不算偷偷改
-python gov.py claim -m "改了什么" --impact "影响面" -p 路径
-# 4. 谁想动红线，门当场拒绝
-python gov.py gate --action edit -p 路径
+# 3. from now on, register before touching them — registered isn't sneaky
+python gov.py claim -m "what changed" --impact "blast radius" -p path
+# 4. anyone trying to touch a red line is refused on the spot
+python gov.py gate --action edit -p path
 ```
 
-判据在 `criteria.json`，红线在 `redlines.json`，**都是数据不是代码**，改它们不用改 Python。
-`config.example.json` 是一份可以直接抄的模板，主要用来配 `gate send` 的敏感资产清单。
+Criteria live in `criteria.json`, red lines in `redlines.json` — **data, not
+code**, so changing them needs no Python. `config.example.json` is a template you
+can copy, mainly for the sensitive-asset list used by `gate send`.
 
-**第一次封基线之后，你会经历一段「到处都红」**，这是正常的：基线刚建，
-所有历史欠账都在明面上。它的价值在第三十天——那时你能看出「哪些标准被人悄悄动过」。
+**Right after the first baseline, everything is red.** That's normal: the baseline
+is new and all the accumulated debt is on the surface. Its value shows on day
+thirty, when you can see which standards were quietly moved.
 
-## 目录
+## Layout
 
 ```
-gov.py              命令行入口，八个子命令都在这里
-lib/                底座：路径与读写、凭据扫描、工单状态机、事中门、体检聚合
-symptoms/           六条症状线，一条一个文件，互不依赖
-officers/align/     源码解析器（S1 复用：import 图、克隆检测、同名不同义）
-tests/              测试套件，改完先跑这个
-SKILL.md            给 AI 用的操作手册（完整版）
-AGENTS.md           同上，自动加载的短版入口
-criteria.json       判据表（数据，不是代码）
-redlines.json       红线清单（数据，不是代码）
-config.example.json 配置模板：抄成 config.json 再改
-DESIGN.md           为什么这么设计——讲取舍不讲用法
+gov.py              CLI entry point, all nine subcommands
+lib/                foundation: paths and IO, credential scanning, ticket state machine,
+                    gate, aggregation
+symptoms/           six symptom lines, one file each, no cross-dependencies
+officers/align/     source parser (reused by S1: import graph, clone detection,
+                    same-name-different-meaning)
+tests/              test suite; run it after changes
+SKILL.md            operating manual for AI agents (full)
+AGENTS.md           same, short version, auto-loaded by coding agents
+criteria.json       criteria table (data, not code)
+redlines.json       red-line list (data, not code)
+config.example.json config template: copy to config.json and edit
+DESIGN.md           why it's built this way — trade-offs, not usage
 ```
 
-## 命令速查
+## Commands
 
 ```bash
-python gov.py check <目录>               # 六条线体检，对任意目录都能跑
-python gov.py check <目录> --json        # 完整数据
-python gov.py check <目录> --html        # 另存独立 HTML 报告
-python gov.py check <目录> --to-ticket   # 检出的问题落成工单（全部标「等复核」）
-python gov.py check <目录> --changed     # 只查 git 改动过的文件（pre-commit 用）
-python gov.py init                       # 封红线基线
-python gov.py status                     # 一眼看完：红线、工单、上次体检
-python gov.py ticket list                # 工单池
-python gov.py gate --action edit -p 路径  # 事中门：这个文件能不能动
-python gov.py gate --action send -p 文件  # 外发前查凭据，命中即拒
-python -m unittest discover -s tests     # 测试
+python gov.py check <dir>                 # six-line check, any directory
+python gov.py check <dir> --json          # full data
+python gov.py check <dir> --html          # standalone HTML report
+python gov.py check <dir> --to-ticket     # findings become tickets (all "awaiting review")
+python gov.py check <dir> --changed       # only git-changed files (pre-commit)
+python gov.py check <dir> --goal "s1=90"  # temporary target; ordering only, not scores
+
+python gov.py tune brief                  # work order for a model
+python gov.py tune apply plan.json        # validate what the model returned, create tickets
+python gov.py tune status                 # where the goals stand, what last round said
+
+python gov.py init                        # seal the red-line baseline
+python gov.py status                      # one screen: red lines, tickets, last score
+python gov.py ticket list                 # ticket board
+python gov.py gate --action edit -p path  # in-flight gate: may this file change
+python gov.py gate --action send -p file  # before sending: credential scan, refuse on hit
+python -m unittest discover -s tests      # tests
 ```
 
-全部子命令用 `python gov.py --help` 看，每个都有 `--help`。
+Every subcommand has `--help`; `python gov.py --help` lists them all.
 
-## 给 AI 用
+## For AI agents
 
-这套工具的主要使用者不是人，是 AI——因为改代码的是它。而它有一个结构性缺陷：**改完之后它不知道改了什么。** 每一处改动单独看都合理，测试跟着改绿，文档跟着改对，三层互相印证，恰好是最查不出来的偏离。
+The primary user of this tool isn't a human — the AI is what changes the code. And
+it has a structural flaw: **after changing something, it doesn't know what it
+changed.** Each edit looks reasonable on its own, the tests go green because they
+were updated, the docs now match. Three layers corroborating each other, which is
+exactly the deviation that's hardest to catch.
 
-所以仓库里带了两份给 AI 的说明书：
+So the repo ships two manuals for AI:
 
-| 文件 | 给谁 | 怎么生效 |
+| File | For | How it loads |
 |---|---|---|
-| `AGENTS.md` | Codex / Cursor / Gemini CLI / Jules | 放仓库根目录，自动读 |
-| `SKILL.md` | Claude Code、WorkBuddy 等带 skill 机制的工具 | 见下 |
+| `AGENTS.md` | Codex / Cursor / Gemini CLI / Jules | put it in the repo root; read automatically |
+| `SKILL.md` | Claude Code, WorkBuddy, and other skill-based tools | see below |
 
-**Claude Code：**
+**Claude Code:**
 
 ```bash
 mkdir -p .claude/skills/code-governor
 cp SKILL.md .claude/skills/code-governor/SKILL.md
 ```
 
-**任何对话框（ChatGPT、Claude 网页版）：** 把 `SKILL.md` 全文粘进对话，加一句「在这个仓库里干活时按它来」。
+**Any chat window (ChatGPT, Claude web):** paste the whole of `SKILL.md` in and add
+"follow this while working in this repo".
 
-两份文件的重点不是命令列表，是**禁止清单**——AI 最容易犯的四个错：自己改判据让分数好看、自己宣布合格、跳过登记改红线文件、把检出的问题自己批量修完。这四条都写死了，理由也写了。
+The point of both files isn't the command list, it's the **prohibition list** — the
+four mistakes AI makes most: editing the criteria so the score looks better,
+declaring itself passing, editing a red-line file without registering, and fixing
+everything it found in one batch. All four are hard constraints, with reasons.
 
-`SKILL.md` 里还有一句值得人读的：分数掉了先分清**是代码变差了，还是判据被人改了**。如果是后者，你在代码里找不到任何对应的退化——这正是这个工具存在的理由。
+One line in `SKILL.md` is worth a human's attention: when the score drops, first
+determine whether **the code got worse or the criteria were changed**. If it's the
+latter, you will find no corresponding regression in the code — which is precisely
+why this tool exists.
 
-## 它从哪来
+## Where it came from
 
-这个工具不是设计出来的，是长出来的。
+Not designed. Grown.
 
-2026 年 11 月，我用 AI 写一个四万行的系统（引擎、打包、调度、自愈全在里面）。
-写到第三周发现一件事：**我改不动它了。** 不是因为代码难，是因为我不知道自己改了什么——
-每个功能都能跑，每份报告都通顺，但我说不清「这个文件为什么存在」。
+In November 2026 I was using AI to write a 40,000-line system — engine, packaging,
+scheduler, self-healing. Three weeks in I hit something: **I couldn't move it
+anymore.** Not because the code was hard, but because I didn't know what I had
+changed. Every feature ran, every report read fine, and I couldn't say why a given
+file existed.
 
-于是先做了两个小工具：一个扫磁盘垃圾，一个比对文档和代码。两个都原样留在 `officers/` 里。
-后来发现它们要的是同一件事——**留痕**，就合成一个，加判据、加调度，成了现在这样。
+So I wrote two small tools: one scanned disk junk, one compared docs against code.
+Then I noticed they wanted the same thing — **a record** — so I merged them, added
+criteria and scheduling, and it became this. Both are still in `officers/`,
+unmodified: they became the janitor and the alignment officer.
 
-它的判据是从真实事故里长出来的，不是为了覆盖而覆盖：
-「关单必须回答给规则加哪一条」是因为我关过一堆「修好了」但没改规则的工单，
-下次换个文件又犯；「不得宣布自己合格」是因为它第一次跑就给自己打了 92 分。
+The criteria grew out of real incidents, not coverage targets. "Closing a ticket
+requires naming the rule it adds" exists because I closed a pile of tickets marked
+"fixed" without any rule changing, and the same bug came back in a different file
+two months later. "May not declare itself passing" exists because on its first run
+it gave itself 92.
 
-最早那两个小工具（扫磁盘垃圾的、比对文档和代码的）就是现在 `officers/` 里
-保洁官和对齐官的雏形。
-
-## 许可
+## License
 
 MIT
