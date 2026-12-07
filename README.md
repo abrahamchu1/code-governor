@@ -1,5 +1,8 @@
 # 治理器 · code-governor
 
+[![体检](https://github.com/abrahamchu1/code-governor/actions/workflows/check.yml/badge.svg)](https://github.com/abrahamchu1/code-governor/actions/workflows/check.yml)
+[![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 > AI 写的代码，改完你还看得懂吗。
 
 静态检查告诉你「这段代码有问题」。治理器告诉你「**这段代码的标准被改过**」。
@@ -139,6 +142,14 @@ python gov.py ticket block T-0007 --as ready   # 点头，这单才算接下
 
 这也是为什么判据不跟着一起进化。分数是尺子，尺子随目标浮动，分数就一毛钱不值了。
 模型可以提议「这条判据对这个项目不成立」（写在 `criteria_notes` 里），改不改你定。
+
+**怎么做到「定期」。** 仓库里带了 `.github/workflows/check.yml`：push 就跑，
+每周一也跑一次，结果写进 Actions 的 job summary，调优任务书存成 artifact。
+分数低于 80 才失败——门槛不是「多少分算好」，是「别烂穿」，定太高会天天红，
+天天红等于没有红。
+
+自己的项目要用，把这一个文件抄进 `.github/workflows/` 就行，不用改。
+本机定时也够：`0 9 * * * cd /你的项目 && python gov.py check`。
 
 ## 七条总则（这套东西的灵魂）
 
