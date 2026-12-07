@@ -367,6 +367,7 @@ class Panel(QMainWindow):
         tf.setBold(True)
         title.setFont(tf)
         ask = _label(LINE_ASK[sid], FAINT, 11.5)
+        ask.setWordWrap(False)        # 一句副标题折成两行就不像副标题了
         col.addWidget(title)
         col.addWidget(ask)
         head.addLayout(col)
