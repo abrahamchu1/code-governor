@@ -373,10 +373,42 @@ can copy, mainly for the sensitive-asset list used by `gate send`.
 is new and all the accumulated debt is on the surface. Its value shows on day
 thirty, when you can see which standards were quietly moved.
 
+## Desktop panel
+
+The CLI answers questions one command at a time. The panel puts the same data on
+one screen: the score, the six lines, the red lines, the ticket pool — plus every
+finding as a clickable row.
+
+```bash
+pip install pyside6
+python gov.py panel            # or double-click panel.bat on Windows
+python panel.py --path D:/any/repo   # point it at another repository
+```
+
+It is read-only and honest about it: the panel writes no files, it shells out to
+`gov.py check --json` and reads the ticket pool through `lib/`. What you see in
+the panel is exactly what the CLI just computed — there is no second
+implementation to drift.
+
+A desktop shortcut, with the icon and no console flash:
+
+```bash
+python tools/make_shortcut.py                 # desktop
+python tools/make_shortcut.py --where start   # Start menu
+```
+
+The shortcut binds to whichever interpreter ran the script, as long as it can
+`import PySide6`. If PySide6 is missing, `gov.py panel` prints the one-line fix
+instead of a traceback, and `tools/launch.py` (what the shortcut actually starts)
+shows the error in a dialog and writes `state/launch-error.log` — a shortcut that
+does nothing when double-clicked is the worst kind of bug to chase.
+
 ## Layout
 
 ```
-gov.py              CLI entry point, all nine subcommands
+gov.py              CLI entry point, all ten subcommands
+panel.py            desktop panel: three pages, read-only (optional, needs PySide6)
+panel_base.py       shared widget factory so every page looks like the same app
 lib/                foundation: paths and IO, credential scanning, ticket state machine,
                     gate, aggregation
 lib/i18n.py         output language: tr(zh, en) dual-argument, no key table (see DESIGN)
@@ -417,6 +449,7 @@ python gov.py status                      # one screen: red lines, tickets, last
 python gov.py ticket list                 # ticket board
 python gov.py gate --action edit -p path  # in-flight gate: may this file change
 python gov.py gate --action send -p file  # before sending: credential scan, refuse on hit
+python gov.py panel                       # desktop panel (needs pyside6)
 python -m unittest discover -s tests      # tests
 python tools/i18n_audit.py                # is --lang en really English everywhere
 ```

@@ -331,10 +331,38 @@ python gov.py gate --action edit -p 路径
 **第一次封基线之后，你会经历一段「到处都红」**，这是正常的：基线刚建，
 所有历史欠账都在明面上。它的价值在第三十天——那时你能看出「哪些标准被人悄悄动过」。
 
+## 桌面面板
+
+命令行一次回答一个问题；面板把同一份数据摆在一屏：总分、六条线、红线、工单池，
+外加体检出的每一条证据，点一行就能看它指向哪个文件。
+
+```bash
+pip install pyside6
+python gov.py panel            # Windows 上也可以直接双击 panel.bat
+python panel.py --path D:/任意仓库    # 对着别的仓库起面板
+```
+
+面板只读，而且不装样子：它不写任何文件，体检是 shell 出去跑 `gov.py check --json`，
+工单池走 `lib/` 读。所以面板里看到的，就是命令行刚才算出来的那份——没有第二套实现
+可以漂。
+
+桌面快捷方式，带图标、不闪黑窗：
+
+```bash
+python tools/make_shortcut.py                 # 桌面
+python tools/make_shortcut.py --where start   # 开始菜单
+```
+
+快捷方式绑到「跑这个脚本、且能 `import PySide6`」的那个解释器。没装 PySide6 时，
+`gov.py panel` 只打印一行修法而不是回溯；`tools/launch.py`（快捷方式真正启动的东西）
+会把错误弹窗给你，并写进 `state/launch-error.log`——双击没反应是最难查的一类故障。
+
 ## 目录
 
 ```
-gov.py              命令行入口，九个子命令都在这里
+gov.py              命令行入口，十个子命令都在这里
+panel.py            桌面面板：三页、只读（可选，要 PySide6）
+panel_base.py       共用控件工厂，七页/三页长得像同一个软件就靠它
 lib/                底座：路径与读写、凭据扫描、工单状态机、事中门、体检聚合
 symptoms/           六条症状线，一条一个文件，互不依赖
 officers/align/     源码解析器（S1 复用：import 图、克隆检测、同名不同义）
@@ -365,6 +393,7 @@ python gov.py status                     # 一眼看完：红线、工单、上�
 python gov.py ticket list                # 工单池
 python gov.py gate --action edit -p 路径  # 事中门：这个文件能不能动
 python gov.py gate --action send -p 文件  # 外发前查凭据，命中即拒
+python gov.py panel                      # 桌面面板（要 pyside6）
 python -m unittest discover -s tests     # 测试
 ```
 

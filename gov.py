@@ -645,6 +645,17 @@ def cmd_tune(args):
     return 1
 
 
+def cmd_panel(args):
+    """起桌面面板。面板要 PySide6；没装就直说，别让人对着 import 回溯猜。"""
+    try:
+        import PySide6  # noqa: F401
+    except ImportError:
+        print(tr('面板要 PySide6：pip install pyside6',
+                 'the panel needs PySide6: pip install pyside6'))
+        return 1
+    return subprocess.call([sys.executable, str(C.GOV_HOME / 'panel.py')])
+
+
 def cmd_check(args):
     """六条症状线体检：对任意仓库出一条命令的报告。
 
@@ -866,6 +877,10 @@ def build_parser():
                             'with --changed: exit non-zero on findings that spread '
                             '(clones / collisions / shadow files)'))
     p.set_defaults(func=cmd_check)
+
+    p = sub.add_parser('panel', help=tr('起桌面面板（要 PySide6）',
+                                        'open the desktop panel (needs PySide6)'))
+    p.set_defaults(func=cmd_panel)
 
     p = sub.add_parser('tune',
                        help=tr('调优会话：出任务书给模型 → 收它的判断 → 落工单',
