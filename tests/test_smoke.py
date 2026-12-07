@@ -1,0 +1,180 @@
+# -*- coding: utf-8 -*-
+"""开源版的测试。只测「判据会不会算错」，不测输出措辞。
+
+为什么不多测：这个工具的价值全在判据上，而**判据算错比判据太松更坏**。
+太松会被看见（分数虚高，一眼假），算错只会让人放弃这条线——他会以为
+「这东西就是不准」，然后再也不打开它。
+
+所以下面每一条都对应一个真出过的问题，不是为覆盖率凑的。
+"""
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from lib import common as C          # noqa: E402
+from lib import secrets as S         # noqa: E402
+from lib import symptoms as SY       # noqa: E402
+
+
+class PathHitTest(unittest.TestCase):
+    """红线命中判定。这条判错，事中门就是个摆设：门开着，谁都能过。"""
+
+    def test_exact_and_prefix(self):
+        self.assertTrue(C.path_hit('/a/b/c.py', '/a/b/c.py'))
+        self.assertTrue(C.path_hit('/a/b/c.py', '/a/b'))       # 动的是上层目录
+        self.assertTrue(C.path_hit('/a/b', '/a/b/c.py'))       # 动的是所在目录
+        self.assertFalse(C.path_hit('/a/b/d.py', '/a/b/c.py'))
+
+    def test_glob_needs_fnmatch_not_startswith(self):
+        # 拿 startswith 比 'lib/*.py' 永远配不上 'lib/x.py'，
+        # 整组通配符红线会静默失效——门还开着，但一条都拦不住。
+        self.assertTrue(C.path_hit('/r/lib/x.py', '/r/lib/*.py'))
+        # fnmatch 的 `*` 会跨 `/`，所以子目录也命中。这是已知行为，不改：
+        # 红线这一侧宁可多拦不可漏拦，放宽判据的代价比多报一条大得多。
+        self.assertTrue(C.path_hit('/r/lib/sub/x.py', '/r/lib/*.py'))
+        # 但要确认它没有宽到「什么都命中」
+        self.assertFalse(C.path_hit('/r/other/x.py', '/r/lib/*.py'))
+
+    def test_trailing_slash(self):
+        self.assertTrue(C.path_hit('/a/b/', '/a/b'))
+
+
+class RedlineIndexTest(unittest.TestCase):
+    """空 root 的红线组必须锚在「清单自己所在目录」，不是「正在被检查的目录」。
+
+    写错成 '.' 的后果：条目变成相对路径，门拿到的是绝对路径，两者永远比不上，
+    整组红线对事中门静默失效。而更坏的一种错法是锚到被检查目录——
+    那样拿它去体检别人的仓库，别人的项目也会被判「有红线、覆盖 0 个文件」，
+    S6 永远满分。一个永远不会报错的检查比没有更坏。
+    """
+
+    def test_empty_root_anchors_to_manifest_dir(self):
+        rl = {'groups': {'g': {'label': '核心', 'root': '',
+                               'deny': [{'id': 'x', 'level': 'absolute',
+                                         'paths': ['a.py']}]}}}
+        idx = C.redline_index(rl)
+        paths = [p for p, _lab, _k, _lv in idx]
+        want = (C.REDLINES_PATH.parent / 'a.py').as_posix()
+        self.assertIn(want, paths, '空 root 应锚到清单所在目录，实际：%s' % paths)
+        # 不能出现裸相对路径，否则门永远比不上
+        self.assertNotIn('a.py', paths)
+
+    def test_level_defaults_to_advisory(self):
+        rl = {'groups': {'g': {'root': '', 'deny': [{'id': 'x', 'paths': ['a.py']}]}}}
+        lv = [l for _p, _lab, _k, l in C.redline_index(rl)]
+        self.assertEqual(lv, ['advisory'], '缺 level 不能默认成拦截，会把人训练成无脑跳过')
+
+
+class SecretScanTest(unittest.TestCase):
+    """凭据扫描。误报是这套东西最大的敌人——一份天天误报的报告，第三天就没人看了。"""
+
+    def test_real_key_hits(self):
+        hits = S.scan_secrets('API_KEY = "sk-abcdefghijklmnopqrstuvwxyz012345"')
+        self.assertTrue(hits, '真密钥必须命中')
+        self.assertTrue(all('masked' in h for h in hits), '报告里只能是掩码，不能是原值')
+
+    def test_placeholder_not_hit(self):
+        for text in ('password = "your_password_here"',
+                     'api_key = "CHANGE_ME_PLEASE"',
+                     'secret = "${SECRET_FROM_ENV}"',
+                     'token = "***"'):
+            self.assertEqual(S.scan_secrets(text), [], '占位符被误判成凭据：%s' % text)
+
+    def test_sk_prefix_needs_credential_context(self):
+        # Chrome 的 TTS 引擎文件里也有 "fileId": "sk-..."，光看前缀会天天误报
+        self.assertEqual(S.scan_secrets('"fileId": "sk-abcdefghijklmnopqrstuvwxyz"'), [])
+        self.assertTrue(S.scan_secrets('apiKey: "sk-abcdefghijklmnopqrstuvwxyz"'))
+
+    def test_cert_bundle_is_not_secret(self):
+        with tempfile.TemporaryDirectory() as d:
+            ca = Path(d) / 'cacert.pem'
+            ca.write_text('-----BEGIN CERTIFICATE-----\nxx\n-----END CERTIFICATE-----',
+                          encoding='utf-8')
+            self.assertIsNone(S.sensitive_file_reason(ca, {'name_globs': ['*.pem']}),
+                              'CA 证书包不是私钥，按扩展名一刀切会天天误报')
+            key = Path(d) / 'server.key'
+            key.write_text('-----BEGIN PRIVATE KEY-----\nxx', encoding='utf-8')
+            self.assertIsNotNone(S.sensitive_file_reason(key, {'name_globs': ['*.key']}))
+
+
+class SmallProjectTest(unittest.TestCase):
+    """小项目不该被按大工程的标准扣分。
+
+    3 个文件的脚本没有红线清单不是缺陷；README 写「我的小工具」也算有文档。
+    按覆盖率判它，永远 0 分——第一印象就毁了，人不会再跑第二次。
+    """
+
+    def _mk(self, d, n):
+        for i in range(n):
+            (Path(d) / ('m%02d.py' % i)).write_text(
+                '"""模块。"""\n\n\ndef f():\n    """做一件事。"""\n    return 1\n',
+                encoding='utf-8')
+        (Path(d) / 'README.md').write_text('# 小工具\n', encoding='utf-8')
+
+    def test_tiny_project_skips_redline(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._mk(d, 3)
+            rep = SY.run_all(d, with_suggest=False, record=False)
+            s6 = [r for r in rep['lines'] if r['id'] == 's6'][0]
+            self.assertIsNone(s6['score'], '3 个文件的项目不该被判红线分数')
+            self.assertIn('—', SY.render(rep), '不适用的线在终端要显示成 —，不是 0')
+
+    def test_big_project_reports_missing_redlines(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._mk(d, 12)
+            rep = SY.run_all(d, with_suggest=False, record=False)
+            s6 = [r for r in rep['lines'] if r['id'] == 's6'][0]
+            self.assertIsNotNone(s6['score'], '12 个文件的项目该判红线')
+            self.assertLess(s6['score'], 60, '没有红线清单就该低分')
+
+
+class AggregateTest(unittest.TestCase):
+    """不适用的线剔除后，剩余权重必须归一化。
+
+    少一条还按原分母算，等于把「不归它管」当成「它考了 0 分」——
+    3 个文件的小工具会因此永远上不了 70 分。
+    """
+
+    def test_score_uses_only_applicable_lines(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'a.py').write_text('def f():\n    return 1\n', encoding='utf-8')
+            rep = SY.run_all(d, with_suggest=False, record=False)
+            scored = [r for r in rep['lines'] if r['score'] is not None]
+            self.assertTrue(scored)
+            self.assertGreaterEqual(rep['score'], 0)
+            self.assertLessEqual(rep['score'], 100)
+            self.assertNotIn(rep['score'], (0,), '整份报告不该因为一条线不适用就归零')
+
+
+class ReportTest(unittest.TestCase):
+    """HTML 报告：单文件、无外链、不把「不适用」染成红色。
+
+    band_of(None) 返回红色的话，小项目会被标成「在烂」——那是错的信息，
+    比没有信息更坏。
+    """
+
+    def test_render_with_none_score(self):
+        from lib import check_report as R
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'a.py').write_text('def f():\n    return 1\n', encoding='utf-8')
+            rep = SY.run_all(d, with_suggest=False, record=False)
+            html = R.render(rep)
+        self.assertIn('<html', html.lower())
+        self.assertNotIn('http://', html, '报告要能断网打开，不许有外链')
+        self.assertNotIn('https://', html)
+
+    def test_band_of_none_is_neutral(self):
+        from lib import check_report as R
+        label, fg, _bg = R.band_of(None)
+        self.assertEqual(label, '不适用')
+        self.assertNotEqual(fg, '#A32D2D', '不适用不能染成「在烂」的红')
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

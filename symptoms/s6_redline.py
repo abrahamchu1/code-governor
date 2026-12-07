@@ -1,0 +1,176 @@
+# -*- coding: utf-8 -*-
+"""症状线 6 · 红线：你的红线救过你吗。
+
+这条线最容易做错。直觉是「数红线有几条，多了就砍」——但 2026-11-22 收窄之后
+全库只剩 4 条 deny，再喊「红线太多」就是睁眼说瞎话。
+
+真正该问的是双向的：
+  太多 → 装饰性红线：设了但从来没拦过东西（需要命中记账才判得出）
+  太少 → 覆盖缺口：**改一次会波及几十个文件的枢纽文件，一条红线都没护**
+
+所以这条线报的是三件事：
+  1 边界有无      这个仓库有没有「不许改」的清单；外部仓库通常一条都没有
+  2 覆盖缺口      被 import 最多的文件里，有多少没进红线
+  3 有效性        每条红线命中过几次（读 state/gate_hits.jsonl；没记账就明说没数据，
+                  不许把「没记账」写成「没拦过」——那是伪造结论）
+
+评分按「缺口」算，不按「条数」算。
+"""
+from __future__ import annotations
+
+import sys
+from collections import Counter
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from lib import common as C          # noqa: E402
+from symptoms import common as S     # noqa: E402
+from symptoms import thresholds as T  # noqa: E402
+
+HUB_TOP = 10           # 兜底值；真源在 config.json 的 check.thresholds.s6.hub_top
+# 少于这个文件数就不谈红线。红线保护的是「改一处波及几十个文件」的枢纽，
+# 十个文件以下的项目每个文件都读得完，谈不上枢纽——没有清单不是缺陷。
+MIN_FILES = 10
+
+
+def _apply_cfg():
+    """阈值从 config 来，取不到就保留默认。"""
+    T.apply(globals(), 's6', {'hub_top': 'HUB_TOP', 'min_files': 'MIN_FILES'})
+
+
+def _find_group(root):
+    """root 落在哪个红线组里。返回 (group_key, group) 或 (None, None)。"""
+    d = S.read_json(C.REDLINES_PATH, {}) or {}
+    groups = d.get('groups') or {}
+    rp = Path(root).resolve()
+    best, best_len = None, -1
+    for k, g in groups.items():
+        gr = g.get('root')
+        if gr is None or str(gr).strip() in ('', '.', './'):
+            # root 留空表示「就是这份红线清单自己所在的那个仓库」，不是「正在被检查的目录」。
+            # 两者搞混的后果：拿它去体检别人的项目，别人的仓库也会被判「有 3 条红线、
+            # 覆盖 0 个文件」，S6 永远满分——一个永远不会报错的检查比没有更坏。
+            # 锚在清单文件的父目录上，clone 到哪儿都跟着走。
+            grp = C.REDLINES_PATH.parent.resolve()
+        else:
+            try:
+                grp = Path(gr).resolve()
+            except OSError:
+                continue
+        if rp == grp or grp in rp.parents:
+            if len(str(grp)) > best_len:
+                best, best_len = (k, g), len(str(grp))
+    return best if best else (None, None)
+
+
+def _hub_files(root):
+    """按 import 引用次数找枢纽文件。返回 [(rel, 被引用次数)] 降序。"""
+    items, _ = S.collect_py(root)
+    refs = S.import_graph(root, items)
+    return sorted(refs.items(), key=lambda kv: (-kv[1], kv[0]))[:HUB_TOP]
+
+
+def _hit_counts():
+    """读闸门命中记账。没有文件就返回 (None, 0)——「没数据」不等于「零命中」。"""
+    p = C.STATE_DIR / 'gate_hits.jsonl'
+    if not p.exists():
+        return None, 0
+    cnt = Counter()
+    n = 0
+    try:
+        for line in p.read_text(encoding='utf-8').splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            n += 1
+            try:
+                import json
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            for rid in rec.get('hits') or []:
+                cnt[rid] += 1
+    except OSError:
+        return None, 0
+    return cnt, n
+
+
+def run(root):
+    """跑红线覆盖这条线：哪些枢纽无保护、哪些红线零命中。"""
+    root = Path(root).resolve()
+    _apply_cfg()
+    items, partial = S.collect_py(root)
+    total_py = len(items)
+
+    gkey, group = _find_group(root)
+    deny = (group or {}).get('deny') or []
+
+    protected = set()
+    for e in deny:
+        for p in e.get('paths') or []:
+            protected.add(p.replace('\\', '/').strip('/'))
+
+    covered = len([p for p in protected if (root / p).exists()])
+    coverage = (covered / float(total_py)) if total_py else 0.0
+
+    hubs = _hub_files(root)
+    hub_unprotected = [(r, n) for r, n in hubs if r not in protected]
+
+    hits, hit_records = _hit_counts()
+    zero_hit = []
+    if hits is not None:
+        for e in deny:
+            rid = e.get('id', '')
+            if hits.get(rid, 0) == 0:
+                zero_hit.append(e.get('label') or rid)
+
+    ev = []
+    for r, n in hub_unprotected[:6]:
+        ev.append(S.ev('被 %d 个文件 import，但不在红线清单里' % n,
+                       path=r, kind='hub_unprotected', weight=n))
+    for lab in zero_hit[:4]:
+        ev.append(S.ev('红线「%s」自记账以来命中 0 次' % lab, kind='zero_hit', weight=1))
+
+    if group is None and total_py < MIN_FILES:
+        # 小项目不判这条线。给它 25 分等于说「你做得很差」，给它 100 分等于说
+        # 「你做得很好」——两句话都是假的。事实是这件事对它不成立。
+        # 返回 None 让聚合跳过并把剩余权重归一化，界面上显示「—」。
+        summary = ('这个项目只有 %d 个 .py，还谈不上「改一处波及一片」；'
+                   '红线清单到 %d 个模块之后再建才有意义。这条线本次不参与打分。'
+                   % (total_py, MIN_FILES))
+        score = None
+    elif group is None:
+        summary = ('这个仓库没有任何红线清单：%d 个 .py 全都可以被随意改写。'
+                   '被引用最多的文件是 %s（%d 处引用）。'
+                   % (total_py, hubs[0][0] if hubs else '—', hubs[0][1] if hubs else 0))
+        score = 25
+    else:
+        n_abs = len([e for e in deny if e.get('level') == 'absolute'])
+        summary = ('红线 %d 条（绝对 %d）／覆盖 %d 个文件／工程 %d 个 .py，'
+                   '覆盖率 %.1f%%；被 import 最多的 %d 个枢纽里 %d 个无保护'
+                   % (len(deny), n_abs, covered, total_py,
+                      coverage * 100, len(hubs), len(hub_unprotected)))
+        if hits is None:
+            summary += '；命中次数未记账，有效性不可判'
+        # 评分：缺口占主因。枢纽无保护每多一个扣分，上限从配置读。
+        score = S.line_score(len(hub_unprotected), *T.curve('s6_hub'))
+
+    metrics = {
+        'total_py': total_py, 'redline_group': gkey or '',
+        'redline_count': len(deny),
+        'absolute_count': len([e for e in deny if e.get('level') == 'absolute']),
+        'protected_files': covered, 'coverage_rate': round(coverage, 4),
+        'hub_total': len(hubs), 'hub_unprotected': len(hub_unprotected),
+        'hit_records': hit_records, 'hits_recorded': hits is not None,
+        'zero_hit_count': len(zero_hit), 'partial': partial,
+    }
+
+    # 不适用的线不出 gap：S4 会照着 gap 生成「先做这三件」，
+    # 一条不成立的判据不该变成待办。
+    gaps = [] if score is None else [
+        {'metric': 'hub_unprotected', 'now': len(hub_unprotected),
+         'target': 0, 'label': '无保护枢纽文件'}]
+
+    return S.result('s6', '红线', '你的红线救过你吗', score, summary,
+                    metrics=metrics, evidence=ev, gaps=gaps)

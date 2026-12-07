@@ -1,0 +1,19 @@
+# 运行产物：每次跑都会变，不进版本库
+state/
+reports/
+cases/
+__pycache__/
+*.pyc
+*.tmp
+*.log
+
+# 本机配置：example 进库，真配置不进（里面有本机路径）
+config.json
+!config.example.json
+
+# 面板与网页面板每次生成
+面板.html
+
+# 手工备份
+*.bak-*
+*._旧档-*

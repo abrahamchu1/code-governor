@@ -1,0 +1,6 @@
+# 统一 LF：这个项目在 Windows 上开发，但配置与代码要被 Linux/macOS 读
+* text=auto eol=lf
+
+# 二进制
+*.png binary
+*.ico binary

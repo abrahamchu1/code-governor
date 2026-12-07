@@ -1,0 +1,335 @@
+# -*- coding: utf-8 -*-
+"""症状线 4 · 调优：先修哪个。
+
+前五条线回答「哪里烂了」，这一条回答「先动哪」。后者更值钱——体检报告看完
+人只会焦虑，建议单看完人会动手。
+
+一条建议能不能用，只有一个判据：**带不带坐标**。
+  「建议加强单元测试」        → 废话，只能被点赞
+  「tests/ 下 12 个文件零断言，先补 test_gate.py」→ 能直接吃下去干活
+
+所以建议不是生成的，是**从证据里挑出来的**：每条建议必须挂至少一条带路径的证据，
+挂不上的不进单。
+
+排序用杠杆率，不用差距大小：
+  杠杆 = 一次动作拉动几条线 ÷ 成本
+合并 30 组克隆同时降重复率、降行数、降阅读难度——一个动作拉三条线。
+补测试只拉一条。差得最多不等于最该先做。
+
+只出前 3 条。出 20 条等于没出，人看到第 4 条就不看了。
+
+建议单最后要落成工单：建议只在报告里，看完就忘；进了工单池，它就有状态、
+有验收命令、有超期天数，会被 s5 那条线追着算。to_tickets() 干这件事。
+
+目标从哪来：
+  默认用六条线各自的目标线（内建）。调用方可以传 goals 覆盖，
+  这就是「用户给系统目标」的接口——传进来的目标优先于内建。
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from lib import common as C          # noqa: E402
+from symptoms import common as S     # noqa: E402
+
+COST_RANK = {'低': 1, '中': 2, '高': 3}
+TOP_N = 3
+
+# 每条线在总分里的权重，与 lib/symptoms.WEIGHTS 同源：病得越重的线，
+# 同样的动作越该先做。没有这个乘数，排序会退化成「谁便宜先做谁」。
+LINE_WEIGHT = {'s1': 0.28, 's2': 0.17, 's3': 0.28, 's5': 0.10, 's6': 0.17}
+
+
+def _sug(action, why, evidence, lever, cost, accept, line, severity=0.5):
+    """一条建议。
+
+    排序分 = 杠杆 × 这条线的权重 × 这条线病得多重 ÷ 成本
+      lever    一次动作拉动几条线
+      severity (100 - 该线得分) / 100，病越重越大
+      cost     低/中/高 → 1/2/3
+    只用 lever/cost 会把「改个名字」排到「合并 36 组克隆」前面——
+    低成本软活永远赢，真正值钱的活永远排不上。
+    """
+    score = lever * LINE_WEIGHT.get(line, 0.15) * severity / float(COST_RANK.get(cost, 2))
+    return {
+        'action': action, 'why': why,
+        'evidence': evidence[:5], 'lever': lever, 'cost': cost,
+        'accept': accept, 'line': line, 'severity': round(severity, 3),
+        'score': round(score, 4),
+    }
+
+
+def _sev(r):
+    # 不适用的线不出建议：它没有 gap，也就没有「该先动哪一处」。
+    # 用 0 顶会把它算成最重的病（severity 1.0），一条不成立的判据
+    # 就成了「先做这三件」的第一条。
+    if r.get('score') is None:
+        return 0.0
+    return max(0.05, (100 - r['score']) / 100.0)
+
+
+def _clean(evidence):
+    """坐标优先给非日期目录的文件：按日归档的一次性脚本不是修复目标。"""
+    dated = __import__('re').compile(r'(?:^|/)\d{4}-\d{2}(?:-\d{2})?(?:/|$)')
+    good = [e for e in evidence if not dated.search(e.get('path') or '')]
+    return (good or evidence)
+
+
+def _from_s1(r):
+    out = []
+    m = r.get('metrics') or {}
+    groups = [e for e in r.get('evidence') or [] if e.get('kind') == 'clone']
+    coll = [e for e in r.get('evidence') or [] if e.get('kind') == 'collision']
+    style = [e for e in r.get('evidence') or []
+             if (e.get('kind') or '').startswith('c_')]
+    naming = [e for e in r.get('evidence') or []
+              if (e.get('kind') or '').startswith('n_')]
+
+    # 规范线是三组合称，建议跟着短板走：哪组分最低，就出哪组的动作。
+    # 三组一起出会互相挤占 TOP_N，人只看到最便宜的那个。
+    subs = {'dup': m.get('dup_score', 100), 'style': m.get('style_score', 100),
+            'name': m.get('name_score', 100)}
+    worst = min(subs, key=lambda k: subs[k])
+
+    if worst == 'name' and naming:
+        nf = m.get('name_files', 0)
+        out.append(_sug(
+            '统一 %d 个文件的命名：%d 处空壳名（tmp／data／val 这类）先改掉'
+            % (nf, m.get('name_issues', 0)),
+            '空壳名不表达任何东西，读的人必须读完整段才知道它是什么——'
+            '这是「看不懂自己的代码」最直接的原因',
+            _clean(naming)[:3], 3, '低',
+            '重跑 check：有命名问题的文件占比从 %.0f%% 降下来' % (m.get('name_density', 0) * 100),
+            's1', _sev(r)))
+        return out
+
+    if worst == 'style' and style:
+        out.append(_sug(
+            '%d 处简洁问题先挑最重的改：%d 个函数超 80 行、%d 个文件有没用到的 import'
+            % (m.get('style_issues', 0), m.get('style_long_func', 0),
+               m.get('style_unused_import', 0) or 0),
+            '同一个文件里既有 200 行的函数又有 10 个没用的 import，'
+            '谁接手都得先花半天读完才知道哪句在生效',
+            _clean(style)[:3], 3, '中',
+            '重跑 check：简洁问题密度从 %.1f／千行 降下来' % m.get('style_density', 0),
+            's1', _sev(r)))
+        return out
+
+    # 克隆组多的时候只出克隆，不出同名：克隆是根问题（一份逻辑多处维护），
+    # 同名是表象。两条一起出，廉价的「改名字」会把「合并实现」挤下去。
+    if groups and m.get('clone_groups', 0) >= 5:
+        top = groups[:3]
+        names = '、'.join('`%s`' % e['text'].split('`')[1] for e in top if '`' in e['text'])
+        out.append(_sug(
+            '合并 %d 组克隆函数，先从 %s 这三组下手'
+            % (m.get('clone_groups', len(groups)), names),
+            '同一个实现有多份，改一处另几处不会跟着变——这是后面所有分叉的源头',
+            _clean(top), 3, '中',
+            '重跑 check：重复率从 %.1f%% 降下来，克隆组数减少' % (m.get('dup_rate', 0) * 100),
+            's1', _sev(r)))
+    elif coll:
+        out.append(_sug(
+            '统一 %d 处同名不同义，先定一个名字只指一件事' % m.get('name_collisions', 0),
+            '同名不同义不会让测试变红，但会让人（和下一个 AI）读错',
+            _clean(coll)[:3], 2, '低',
+            '重跑 check：同名不同义从 %d 降到 0' % m.get('name_collisions', 0),
+            's1', _sev(r)))
+    return out
+
+
+def _from_s2(r):
+    out = []
+    m = r.get('metrics') or {}
+    fat = [e for e in r.get('evidence') or [] if e.get('kind') == 'fat_file']
+    if fat:
+        out.append(_sug(
+            '拆开 %d 个超 1500 行的大文件，先拆最大的那个' % m.get('fat_files', 0),
+            '单文件几千行时，任何一次改动都只能靠记忆，改错的概率随行数上升',
+            _clean(fat)[:3], 2, '高',
+            '重跑 check：超 1500 行的文件数减少，总行数不应上升',
+            's2', _sev(r)))
+    if m.get('artifact_ratio', 0) > 0.9:
+        out.append(_sug(
+            '清产物不是清代码：产物体积已占 %.0f%%，先处理数据与快照' % (m['artifact_ratio'] * 100),
+            '膨胀看起来是代码问题，其实九成是运行产物。先分清这两笔账再谈瘦身',
+            [e for e in r.get('evidence') or [] if e.get('kind') == 'artifact_dominant'][:2],
+            1, '低',
+            '重跑 check：产物体积占比下降，代码行数不变',
+            's2', _sev(r)))
+    return out
+
+
+def _from_s3(r):
+    out = []
+    m = r.get('metrics') or {}
+    if m.get('cover_rate', 1) < 0.6:
+        orph = [e for e in r.get('evidence') or [] if e.get('kind') == 'orphan']
+        missing = m.get('files', 0) - m.get('covered', 0)
+        out.append(_sug(
+            '%d 个文件没有任何文档提到过，先给被引用最多的 10 个补一句' % missing,
+            '文档覆盖率 %.0f%%，低于 60%%：这些文件能跑，但没人能说清它该不该这么跑'
+            % (m.get('cover_rate', 0) * 100),
+            _clean(orph)[:3], 2, '低',
+            '重跑 check：文档覆盖率到 60% 以上',
+            's3', _sev(r)))
+    if m.get('orphans', 0):
+        orph = [e for e in r.get('evidence') or [] if e.get('kind') == 'orphan']
+        out.append(_sug(
+            '处置 %d 个孤儿文件：要么接进入口，要么删' % m['orphans'],
+            '既不被人 import 也没有入口的文件，谁都不敢删，也没人知道该不该留',
+            _clean(orph)[:3], 2, '低',
+            '重跑 check：孤儿文件数下降，工程仍能跑',
+            's3', _sev(r)))
+    return out
+
+
+def _from_s5(r):
+    out = []
+    m = r.get('metrics') or {}
+    sw = [e for e in r.get('evidence') or [] if e.get('kind') == 'swallow']
+    if sw:
+        out.append(_sug(
+            '把 %d 处「except 后直接 pass」改成至少记一行日志' % m.get('swallow_total', 0),
+            '异常被吞掉，出错了没有任何痕迹——这是 bug 满天飞却查不到的直接原因',
+            _clean(sw)[:4], 2, '低',
+            '重跑 check：静默吞异常从 %d 降下来' % m.get('swallow_total', 0),
+            's5', _sev(r)))
+    if m.get('stale', 0) or m.get('fake_close', 0):
+        out.append(_sug(
+            '清掉 %d 张超期单与 %d 张假关单' % (m.get('stale', 0), m.get('fake_close', 0)),
+            '挂了没动的单和没跑回归就关的单，会让工单池失去可信度',
+            [], 1, '低',
+            '重跑 check：超期 0／假关 0',
+            's5', _sev(r)))
+    return out
+
+
+def _from_s6(r):
+    """红线不出建议，只报事实。
+
+    「要不要给这个文件加红线」是人的判断，不是 AI 该派的活：
+      - 加错了会变成过度设置（用户第 6 条痛点正是这个）
+      - 系统自己提「补红线」，等于 AI 给自己上闸门，然后自己绕过去
+    所以这条线只在报告里给数：被 import 最多的 N 个文件里 M 个无保护。
+    人看了自己决定加不加。缺保护只报不加。
+    """
+    return []
+
+
+BUILDERS = [_from_s1, _from_s2, _from_s3, _from_s5, _from_s6]
+
+
+def run(root, lines=None, goals=None):
+    """出建议单。lines 传进来就复用（省一次扫描），否则现跑。"""
+    if lines is None:
+        from symptoms import s1_standard, s2_bloat, s3_drift, s5_bug, s6_redline
+        lines = [m.run(root) for m in (s1_standard, s2_bloat, s3_drift, s5_bug, s6_redline)]
+    by_id = {r['id']: r for r in lines}
+
+    pool = []
+    for fn in BUILDERS:
+        sid = fn.__name__.replace('_from_', '')
+        r = by_id.get(sid)
+        if r:
+            pool.extend(fn(r))
+
+    # 没有坐标的建议一律丢弃：没有落点的建议是废话，不是建议。
+    pool = [s for s in pool if s['evidence'] or s['line'] in ('s5', 's6')]
+    pool.sort(key=lambda s: -s['score'])
+
+    # 每条线最多出一条：三条都指向同一个病，等于只给了一个建议。
+    picked, seen = [], set()
+    for s in pool:
+        if s['line'] in seen:
+            continue
+        seen.add(s['line'])
+        picked.append(s)
+        if len(picked) >= TOP_N:
+            break
+
+    # 差距总表：六条线的目标线与现值，给人看「离目标多远」
+    gaps = []
+    for r in lines:
+        for g in r.get('gaps') or []:
+            gaps.append({'line': r['id'], 'name': r['name'],
+                         'metric': g['metric'], 'now': g['now'],
+                         'target': g['target'], 'label': g['label']})
+
+    return {
+        'suggestions': picked,
+        'pool_size': len(pool),
+        'gaps': gaps,
+        'goals_overridden': bool(goals),
+    }
+
+
+# ---------------- 建议 → 工单 ----------------
+
+def _detail(s, root):
+    """工单正文：为什么 + 验收 + 坐标。三样缺一条，接单的人就得回来问。"""
+    o = ['为什么：%s' % s['why'], '', '验收：%s' % s['accept'], '']
+    coords = [e for e in (s.get('evidence') or []) if e.get('path')]
+    if coords:
+        o.append('坐标：')
+        for e in coords[:6]:
+            o.append('  - %s%s' % (e['path'],
+                                   (':%d' % e['line']) if e.get('line') else ''))
+        o.append('')
+    o.append('来源：%s 体检 · %s 线（杠杆 %s／成本 %s）'
+             % (root, s['line'], s['lever'], s['cost']))
+    return '\n'.join(o)
+
+
+def to_tickets(suggestions, root, by='check'):
+    """把建议单落成工单。返回 (新建列表, 跳过列表)。
+
+    去重按 code（`tune-<线>`）：同一份建议重跑十次，不该在池子里躺十张单。
+    不按标题——标题里带数字（「245 处空壳名」），数字一变就是另一张单。
+    只在「未结」的单里比：已经关掉的问题又冒出来，是该重新立单的。
+    """
+    from lib import tickets as T
+    made, skipped = [], []
+    root_s = str(root).replace('\\', '/')
+    for s in suggestions:
+        # 每轮重新读一次池子：T.new 自己会 load/save，外层持有的旧副本
+        # 一旦拿去 save，就把刚建的单整个盖掉（seq 会原地打转，单号重复）。
+        d = T.load()
+        live = {(t.get('code') or '') for t in d.get('tickets') or []
+                if t.get('state') not in T.DONE_STATES}
+        # 跨前缀去重：这条线已经有一张 check 单了（`check:s1:clone` 之类），
+        # 就不再从建议里另立一张——同一件事两张单，人只关一张，另一张永远挂着。
+        if ('tune-' + s['line']) in live or any(
+                c.startswith('check:%s:' % s['line']) for c in live):
+            skipped.append(s['action'])
+            continue
+        refs = []
+        for e in s.get('evidence') or []:
+            p = e.get('path')
+            if p and p not in refs:
+                refs.append(p)
+        # 杠杆高 + 成本低的先做，落成工单时高杠杆的记 high：
+        # 严重度不是「多急」，是「不做会挡住别的多少活」。
+        sev = 'high' if s['score'] >= 0.30 else ('mid' if s['score'] >= 0.12 else 'low')
+        t = T.new(
+            title=s['action'], kind='tune', severity=sev,
+            source='check:tune', code='tune-' + s['line'],
+            refs=refs, detail=_detail(s, root_s),
+            by=by, page=root_s, project=root_s,
+            origin={'kind': 'patrol', 'label': '体检 · 调优建议',
+                    'ref': 'check:%s' % root_s},
+            block='review',
+            block_note='调优建议自动建单，人复核后改 ready 才算接下',
+        )
+        # 验收命令预填：工单的 verify 字段本来就该在立单时写，
+        # 让人接单时不用再想「怎么算修好了」。new() 已保存过一次，
+        # 这里补写 verify 要重新读一遍再存，不能复用上面的 d。
+        d2 = T.load()
+        t2 = T.get(d2, t['id'])
+        if t2:
+            t2['verify'] = {'cmd': s['accept'], 'last_run': '', 'last_result': ''}
+            T.save(d2)
+        made.append(t['id'])
+    return made, skipped

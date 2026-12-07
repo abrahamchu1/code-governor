@@ -1,0 +1,346 @@
+{
+ "version": 1,
+ "name": "我的工程",
+ "level": "1级软件",
+ "created": "",
+ "_comment": "这是 config.example.json —— 抄成 config.json 再改，不要直接改这份。targets 里换成你自己的工程路径；officers 默认全关，想开哪个把 enabled 改 true。判据在 criteria.json，红线在 redlines.json，两者都是数据，改它们不用改代码。stage=onboarding 是导入观察期：新工程第一周必然全红，观察期内只有产品官和测试官会阻断。",
+ "targets": {
+  "myproject": {
+   "label": "我的工程",
+   "root": "D:/path/to/myproject",
+   "also_roots": [],
+   "goal": "一句话说清这个工程要做什么——这句话会被对齐官拿去核对文档。",
+   "stage": "onboarding"
+  }
+ },
+ "officers": {
+  "cleaner": {
+   "name": "保洁官",
+   "enabled": false,
+   "cadence": "daily",
+   "period": "07:00",
+   "impl": "officers/cleaner/cleaner.py",
+   "note": "引擎原样迁入，只改自身保护路径"
+  },
+  "guard": {
+   "name": "守门官",
+   "enabled": false,
+   "cadence": "hourly",
+   "impl": "officers/guard.py",
+   "note": "变更前拦截。检查 24h 内被改且未登记的文件，命中红线即失败"
+  },
+  "align": {
+   "name": "对齐官",
+   "enabled": false,
+   "cadence": "weekly",
+   "period": "周日 14:00",
+   "impl": "officers/align/align_check.py",
+   "note": "原样迁入，目标根走 ALIGN_TARGET_ROOT 或 _roots.py 默认"
+  },
+  "product": {
+   "name": "产品官",
+   "enabled": false,
+   "cadence": "daily",
+   "impl": "officers/product.py",
+   "note": "可迁移性：一键启动、硬编码路径、依赖声明、README 完整性"
+  },
+  "tester": {
+   "name": "测试官",
+   "enabled": false,
+   "cadence": "daily",
+   "impl": "officers/tester.py",
+   "note": "假绿检测：零断言用例、跳过率、断言被改、变异测试钩子"
+  },
+  "review": {
+   "name": "复盘官",
+   "enabled": false,
+   "cadence": "daily",
+   "impl": "officers/review.py",
+   "note": "事故闭环：每案必须有可自动跑的回归且最近跑过"
+  },
+  "redline": {
+   "name": "红线官",
+   "enabled": false,
+   "cadence": "hourly",
+   "impl": "officers/redline.py",
+   "note": "只读 redlines.json，只报不加。禁止型比哈希，配对型验成组"
+  },
+  "security": {
+   "name": "信息安全官",
+   "enabled": false,
+   "cadence": "daily",
+   "impl": "officers/security.py",
+   "note": "泄漏面（凭据/敏感资产/报告）+ 攻击面（下载即执行/对外监听/shell 注入）"
+  }
+ },
+ "limits": {
+  "to_human_max": 5,
+  "stale_hours": 26,
+  "elapsed_warn_s": 600
+ },
+ "guard": {
+  "lookback_hours": 24,
+  "registry": "state/changes.json",
+  "ignore_globs": [
+   "*.log",
+   "*.tmp",
+   "*.pyc",
+   "reports/*",
+   "state/*",
+   "_snapshots/*",
+   "*/runs/*",
+   "*/__pycache__/*"
+  ]
+ },
+ "tester": {
+  "test_globs": [
+   "test_*.py",
+   "*_test.py",
+   "tests/*.py"
+  ],
+  "min_asserts_per_test": 1,
+  "max_skip_ratio": 0.25,
+  "mutation_enabled": false,
+  "mutation_cmd": "",
+  "scope": [
+   "myproject"
+  ]
+ },
+ "product": {
+  "scope": [
+   "myproject"
+  ],
+  "entry_candidates": [
+   "run.bat",
+   "start.bat",
+   "启动.bat",
+   "main.py"
+  ],
+  "require_files": [],
+  "hardcode_scan_suffixes": [
+   ".py",
+   ".bat",
+   ".ps1"
+  ],
+  "hardcode_allow": [],
+  "scan_skip": [
+   "node_modules",
+   "dist",
+   "build",
+   "vendor",
+   ".venv"
+  ]
+ },
+ "review": {
+  "case_ttl_days": 7,
+  "min_regression_asserts": 1
+ },
+ "security": {
+  "_comment": "扫描范围与预算。跳过的是生成物、发行包与快照——它们不该被内容扫描；发行包和 git 索引另有专门的清单比对，不做全文扫描。",
+  "scan": [
+   "myproject"
+  ],
+  "text_suffixes": [
+   ".py",
+   ".ps1",
+   ".psm1",
+   ".bat",
+   ".cmd",
+   ".js",
+   ".mjs",
+   ".ts",
+   ".sh",
+   ".json",
+   ".md",
+   ".txt",
+   ".ini",
+   ".cfg",
+   ".conf",
+   ".yaml",
+   ".yml",
+   ".toml",
+   ".env",
+   ".xml"
+  ],
+  "skip_dirs": [
+   "_snapshots",
+   "reports",
+   "state",
+   "dist",
+   "legacy",
+   "node_modules",
+   ".venv",
+   "venv",
+   ".git",
+   "__pycache__"
+  ],
+  "max_file_bytes": 786432,
+  "max_files": 20000,
+  "budget_seconds": 120,
+  "release_dirs": [
+   "dist",
+   "build"
+  ],
+  "git_scan": [
+   "myproject"
+  ],
+  "report_globs": [
+   "reports/*.md",
+   "state/latest/*.json",
+   "面板.html"
+  ],
+  "bind_allow": [],
+  "shell_allow": []
+ },
+ "bloat": {
+  "_comment": "膨胀治理规则。S2 每次体检按这张表判，改这里不改代码。null=不限。行数单位是物理行；artifact_ratio 是产物占（代码+产物）总字节的比例；daily_add_lines 是两次体检之间允许的净增行数。",
+  "fat_file_lines": 1500,
+  "huge_file_lines": 3000,
+  "lines_per_feature": 800,
+  "artifact_ratio": 0.9,
+  "daily_add_lines": 500,
+  "code_lines_budget": null
+ },
+ "check": {
+  "_comment": "六条症状线的权重、档位、打分曲线与阈值。改这里不改代码，改完下一次 check 立即生效。thresholds 是最常调的旋钮；weights/grade 改一次要想清楚，它决定总分怎么翻译成人话。",
+  "weights": {
+   "s1": 0.28,
+   "s3": 0.28,
+   "s2": 0.17,
+   "s6": 0.17,
+   "s5": 0.1
+  },
+  "grade": [
+   [
+    85,
+    "健康"
+   ],
+   [
+    70,
+    "尚可"
+   ],
+   [
+    55,
+    "有病灶"
+   ],
+   [
+    40,
+    "病重"
+   ],
+   [
+    0,
+    "在烂"
+   ]
+  ],
+  "curve": {
+   "s1_dup": {
+    "target": 0.03,
+    "floor": 0.3
+   },
+   "s1_style": {
+    "target": 2.0,
+    "floor": 25.0
+   },
+   "s1_name": {
+    "target": 0.05,
+    "floor": 0.5
+   },
+   "s1_parts": {
+    "dup": 0.45,
+    "style": 0.35,
+    "name": 0.2
+   },
+   "s2_rules": {
+    "target": 0,
+    "floor": 5
+   },
+   "s3_cover": {
+    "target": 0.6,
+    "floor": 0.1
+   },
+   "s3_orphan": {
+    "target": 0.02,
+    "floor": 0.3
+   },
+   "s3_mismatch": {
+    "target": 0.08,
+    "floor": 0.6
+   },
+   "s3_parts": {
+    "cover": 0.4,
+    "orphan": 0.25,
+    "mismatch": 0.35
+   },
+   "s5_todo": {
+    "target": 1.0,
+    "floor": 12.0
+   },
+   "s5_swallow": {
+    "target": 0.5,
+    "floor": 8.0
+   },
+   "s5_parts": {
+    "todo": 0.5,
+    "swallow": 0.5
+   },
+   "s5_debt": {
+    "target": 0,
+    "floor": 10
+   },
+   "s6_hub": {
+    "target": 0,
+    "floor": 15
+   }
+  },
+  "thresholds": {
+   "s1": {
+    "long_func": 80,
+    "deep_nest": 4,
+    "many_args": 7,
+    "long_line": 120,
+    "min_long_lines": 3,
+    "min_shared": 3,
+    "min_collide_lines": 25,
+    "min_meaningless": 2,
+    "max_per_line": 3
+   },
+   "s3": {
+    "silent_days": 90,
+    "min_orphan_lines": 30,
+    "stale_doc_days": 30,
+    "min_doc_func_lines": 8,
+    "cover_target": 0.6,
+    "docstring_target": 0.8,
+    "doc_context_chars": 24,
+    "min_files": 5
+   },
+   "s5": {
+    "stale_days": 30,
+    "todo_zero_score": 85
+   },
+   "s6": {
+    "hub_top": 10,
+    "min_files": 10
+   },
+   "common": {
+    "max_files": 20000,
+    "max_file_bytes": 2097152
+   }
+  },
+  "ticket": {
+   "max_per_line": 3,
+   "reject_revive_ratio": 1.2
+  }
+ },
+ "redline": {
+  "baseline": "state/baseline/redline.json",
+  "sealed_at": ""
+ },
+ "goals": {
+  "_comment": "目标调优页的三轴。不填也能跑，只是那一页空着。",
+  "mission": "",
+  "returns": "",
+  "migrate_score": 0,
+  "items": []
+ }
+}
