@@ -1,6 +1,14 @@
-# 统一 LF：这个项目在 Windows 上开发，但配置与代码要被 Linux/macOS 读
+# LF everywhere: this project is developed on Windows but the config and code
+# get read on Linux/macOS.
 * text=auto eol=lf
 
-# 二进制
+# Batch files are the one exception. cmd reads a .bat line by line, and a
+# multi-line `if ( ... )` block under bare LF can swallow the lines after it --
+# the file runs, exits 0, and does nothing. `-text` stores the bytes verbatim,
+# so every clone gets CRLF without depending on a checkout-time conversion.
+*.bat -text
+*.cmd -text
+
+# Binary
 *.png binary
 *.ico binary
