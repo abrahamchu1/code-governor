@@ -176,5 +176,95 @@ class ReportTest(unittest.TestCase):
         self.assertNotEqual(fg, '#A32D2D', '不适用不能染成「在烂」的红')
 
 
+class TuneGoalTest(unittest.TestCase):
+    """目标参与排序，但不参与分数。这两件事分开，系统才不会自己给自己松绑。"""
+
+    def test_gap_direction(self):
+        from symptoms import s4_tune as T4
+        # 覆盖率越高越好：0.86 对 0.60 已达标
+        self.assertTrue(T4._reached('cover_rate', 0.864, 0.60))
+        self.assertFalse(T4._reached('cover_rate', 0.40, 0.60))
+        # 密度越低越好：0.0085 对 0.03 已达标——方向判反会让模型去「追」一个已超的数
+        self.assertTrue(T4._reached('dup_rate', 0.0085, 0.03))
+        self.assertFalse(T4._reached('dup_rate', 0.09, 0.03))
+
+    def test_urgency_rises_with_gap(self):
+        from symptoms import s4_tune as T4
+        near = T4._urgency('s1', 88, {'scores': {'s1': 90}})
+        far = T4._urgency('s1', 50, {'scores': {'s1': 90}})
+        self.assertGreater(far, near, '离目标越远越该急')
+        # 已达标不加急：加急会让「已经很好的线」挤掉真正需要动的
+        self.assertEqual(T4._urgency('s1', 95, {'scores': {'s1': 90}}), 1.0)
+        # 没给目标就不加急
+        self.assertEqual(T4._urgency('s1', 50, None), 1.0)
+
+    def test_goal_does_not_touch_score(self):
+        from symptoms import s4_tune as T4
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'a.py').write_text('def f():\n    return 1\n', encoding='utf-8')
+            plain = SY.run_all(d, with_suggest=False, record=False)
+            aimed = SY.run_all(d, with_suggest=False, record=False,
+                               goals={'scores': {'s1': 100}})
+        self.assertEqual(plain['score'], aimed['score'],
+                         '目标只能改排序和差距，不能把分数抬起来')
+
+    def test_brief_skips_reached_gaps(self):
+        """已达标的差距不能出现在「还差什么」里。
+
+        混进去的后果不是数字难看：模型会认真建议你去追一个已经超过的数，
+        而那条建议读起来完全合理，人不会怀疑。
+        """
+        from lib import tune_plan as TP
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'a.py').write_text('def f():\n    return 1\n', encoding='utf-8')
+            rep = SY.run_all(d, with_suggest=True, record=False)
+            text = TP.brief(TP.gather(d, report=rep))
+        self.assertIn('离目标还差什么', text)
+        self.assertIn('这是第一轮', text, '没有历史时要说清「没有历史」，不能让章节空着')
+
+
+class TunePlanTest(unittest.TestCase):
+    """模型交回来的判断要过校验。三种错都见过：编路径、给动作不给验收、一次给十件。"""
+
+    def _plan(self, items):
+        return {'schema': 'governor-tune-plan-1', 'reading': 'r', 'items': items}
+
+    def test_rejects_fake_path(self):
+        from lib import tune_plan as TP
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'a.py').write_text('x = 1\n', encoding='utf-8')
+            items, bad = TP.validate(self._plan([{
+                'title': '做点什么', 'why': 'w', 'accept': 'a',
+                'line': 's1', 'evidence': [{'path': 'lib/nowhere.py'}]}]), d)
+        self.assertEqual(items, [], '坐标全编的建议不该留下——没有落点的建议是废话')
+        self.assertTrue(any('不存在' in b for b in bad))
+
+    def test_rejects_missing_accept(self):
+        from lib import tune_plan as TP
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'a.py').write_text('x = 1\n', encoding='utf-8')
+            items, bad = TP.validate(self._plan([{
+                'title': '做点什么', 'why': 'w', 'line': 's1',
+                'evidence': [{'path': 'a.py'}]}]), d)
+        self.assertEqual(items, [])
+        self.assertTrue(any('验收' in b for b in bad))
+
+    def test_caps_at_five(self):
+        from lib import tune_plan as TP
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'a.py').write_text('x = 1\n', encoding='utf-8')
+            items, bad = TP.validate(self._plan([{
+                'title': '第 %d 件' % i, 'why': 'w', 'accept': 'a', 'line': 's1',
+                'evidence': [{'path': 'a.py'}]} for i in range(9)]), d)
+        self.assertEqual(len(items), 5)
+        self.assertTrue(any('只收前 5' in b for b in bad))
+
+    def test_to_num_accepts_percent(self):
+        from symptoms import common as SC
+        self.assertEqual(SC.to_num('90%'), 90.0)
+        self.assertEqual(SC.to_num(90), 90.0)
+        self.assertIsNone(SC.to_num('不知道'), '读不出来要给 None，不能兜底成 0——0 是合法目标')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

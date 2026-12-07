@@ -1,0 +1,13 @@
+{
+  "_comment": "这个项目的目标。人写的，工具不生成。gov.py tune brief 会读它。",
+  "mission": "让 vibe coding 的开发者敢改自己看不懂的代码",
+  "scores": {
+    "s1": 92,
+    "s3": 100,
+    "s5": 95,
+    "s6": 85
+  },
+  "items": {
+    "hub_unprotected": 0
+  }
+}

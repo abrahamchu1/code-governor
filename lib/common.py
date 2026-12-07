@@ -173,7 +173,7 @@ def path_hit(posix, entry):
     if fnmatch.fnmatch(posix, q) or fnmatch.fnmatch(posix.split('/')[-1], q):
         return True
     # 动的是模式所在的目录（或它的上层），也算命中。
-    # 少了这条，`gate -p D:/治理器/lib` 会放行，而它要动的正是那堆受管文件。
+    # 少了这条，`gate -p src/lib` 会放行，而它要动的正是那堆受管文件。
     cut = min([q.find(c) for c in '*?[' if q.find(c) >= 0] or [len(q)])
     head = q[:cut].rsplit('/', 1)[0]
     if not head:

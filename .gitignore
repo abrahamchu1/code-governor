@@ -11,6 +11,11 @@ __pycache__/
 config.json
 !config.example.json
 
+# 调优会话的产物：goals.json 要进库（那是人写的目标），
+# tune_plan.json 不进（那是上一轮的临时判断，每轮都会换）
+.governor/tune_plan.json
+.governor/brief.md
+
 # 面板与网页面板每次生成
 面板.html
 

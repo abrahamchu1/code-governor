@@ -156,6 +156,19 @@ def clamp(v, lo=0, hi=100):
     return max(lo, min(hi, v))
 
 
+def to_num(v):
+    """把「人能写出来的数」变成 float：90／'90'／'90%'／90.0 都认。
+
+    目标文件是人手写的，`"s1": "90%"` 和 `"s1": 90` 都该读成 90。
+    读不出来返回 None——**不要用 0 兜底**，0 是个合法目标（「这个指标我要 0」），
+    把「写错了」当成「目标是 0」会让整条线的差距算反。
+    """
+    try:
+        return float(str(v).rstrip('%').strip())
+    except (TypeError, ValueError):
+        return None
+
+
 RE_FROM = re.compile(
     r'^[ \t]*from[ \t]+(\.*[\w\.]*)[ \t]+import[ \t]+\(?([^\n\)]+)', re.M)
 RE_IMPORT = re.compile(r'^[ \t]*import[ \t]+([\w\.]+(?:[ \t]*,[ \t]*[\w\.]+)*)', re.M)

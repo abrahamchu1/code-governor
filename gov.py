@@ -402,6 +402,150 @@ def cmd_gate(args):
                  as_json=args.json, quiet=args.quiet)
 
 
+def _parse_goal(text):
+    """`--goal "s1=90,s3=95"` → {'scores': {'s1': 90, 's3': 95}}。
+
+    临时给目标用，不落盘。要长期生效就写进项目的 `.governor/goals.json`——
+    目标是项目的属性，不是命令行的属性。
+    """
+    if not text:
+        return None
+    sc = {}
+    for part in str(text).replace('；', ',').replace(';', ',').split(','):
+        part = part.strip()
+        if not part or '=' not in part:
+            continue
+        k, v = part.split('=', 1)
+        k = k.strip().lower()
+        try:
+            sc[k] = float(v.strip().rstrip('%'))
+        except ValueError:
+            continue
+    return {'scores': sc} if sc else None
+
+
+def cmd_tune(args):
+    """调优会话：出任务书 → 模型判断 → 收回来落工单。
+
+    这是整个工具里唯一需要模型的地方，也是唯一不该由阈值决定的地方。
+    「先做哪三件」不是算出来的：同样是差 10 分，一处是 40 行重复代码，
+    一处是缺一句 docstring，杠杆差十倍，而杠杆取决于这个项目想变成什么。
+
+    三段分工，谁都不越位：
+      目标 人写（.governor/goals.json）· 诊断 模型做（读 brief 出 plan）
+      判据 人签字才动（模型只能提议，写在 criteria_notes 里）
+    """
+    from lib import symptoms as SY
+    from lib import tune_plan as TP
+    root = args.path or '.'
+    act = getattr(args, 'action', 'brief') or 'brief'
+
+    if act == 'brief':
+        # record=False：看一次简报不该落一条历史，否则趋势里全是「我自己在看」
+        rep = SY.run_all(root, with_suggest=True, record=False)
+        text = TP.brief(TP.gather(root, report=rep))
+        out = getattr(args, 'out', None)
+        if out:
+            p = Path(out)
+            try:
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(text, encoding='utf-8', newline='\n')
+            except OSError as e:
+                print('  写不了 %s：%s' % (p, e))
+                return 1
+            print('  任务书：%s' % p)
+            print('')
+            print('  下一步：把这份交给模型读，让它按第七节格式交回 JSON，然后')
+            print('    python gov.py tune apply <它交回来的.json> --path %s' % root)
+        else:
+            print(text)
+        return 0
+
+    if act == 'apply':
+        src = getattr(args, 'plan', None)
+        if not src:
+            print('  要指定模型交回来的 JSON：gov.py tune apply plan.json')
+            return 1
+        p = Path(src)
+        if not p.exists():
+            print('  找不到 %s' % p)
+            return 1
+        try:
+            plan = C.load_json(p, None)
+        except (OSError, ValueError) as e:
+            print('  读不了 %s：%s' % (p, e))
+            return 1
+        if not isinstance(plan, dict):
+            print('  这份不是 JSON 对象，收不了。')
+            return 1
+        TP.save_plan(plan, root)
+        made, skipped, bad = TP.apply(plan, root, by=args.by)
+        reading = (plan.get('reading') or '').strip()
+        if reading:
+            print('')
+            print('  这一轮的判断：%s' % reading)
+        print('')
+        if made:
+            print('  建单 %d 张（都挂「等复核」）：%s' % (len(made), '、'.join(made)))
+        else:
+            print('  没有建单。')
+        for s in skipped:
+            print('  跳过：%s' % s)
+        for b in bad:
+            print('  打回：%s' % b)
+        wh = plan.get('withheld') or []
+        if wh:
+            print('')
+            print('  模型看到了但建议先不做的 %d 件：' % len(wh))
+            for w in wh[:6]:
+                if isinstance(w, dict) and w.get('title'):
+                    print('    · %s —— %s' % (w['title'][:50], (w.get('why') or '')[:60]))
+        cn = plan.get('criteria_notes') or []
+        if cn:
+            print('')
+            print('  判据意见（要不要改由人定，工具不动）：')
+            for c in cn[:6]:
+                if isinstance(c, dict):
+                    print('    · %s：%s' % (c.get('line') or '?', (c.get('note') or '')[:70]))
+        if made:
+            print('')
+            print('  人看完把 block 改成 ready 才算接下：gov.py ticket block %s --as ready'
+                  % made[0])
+        return 0
+
+    if act == 'status':
+        plan = TP.last_plan(root)
+        rep = SY.run_all(root, with_suggest=True, record=False)
+        m = TP.gather(root, report=rep)
+        gv = (rep.get('tune') or {}).get('goal_view')
+        print('')
+        print('  项目 %s · 总分 %s' % (m['name'], rep.get('score')))
+        if gv and gv.get('lines'):
+            print('  目标 %s' % (gv.get('mission') or '（没写使命）'))
+            for r in gv['lines']:
+                now = '不适用' if r['now'] is None else '%g' % r['now']
+                tgt = '%g' % r['target']
+                print('    %-3s %-4s 现在 %-4s 目标 %-4s %s'
+                      % (r['line'].upper(), r['name'], now, tgt,
+                         '达标' if r['hit'] else '还差 %g' % r['gap']))
+            print('  %d／%d 达标' % (gv['hit'], gv['total']))
+        else:
+            print('  这个项目还没设目标：写 .governor/goals.json，'
+                  '或先用 --goal "s1=90" 试。')
+        print('  未结工单 %d 张 · 驳回记忆 %d 条'
+              % (len(m['open_tickets']), len(m['rejected'])))
+        if plan:
+            print('  上一轮判断：%s' % ((plan.get('reading') or '')[:90] or '（没写）'))
+            print('  上一轮给了 %d 件建议' % len(plan.get('items') or []))
+        else:
+            print('  还没跑过调优会话。第一步：gov.py tune brief')
+        print('')
+        return 0
+
+    print('  用法：gov.py tune brief｜apply <plan.json>｜status')
+    return 1
+
+
 def cmd_check(args):
     """六条症状线体检：对任意仓库出一条命令的报告。
 
@@ -423,7 +567,8 @@ def cmd_check(args):
         if getattr(args, 'strict', False) and rep.get('blocking'):
             return 1
         return 0
-    rep = SY.run_all(root, with_suggest=not args.no_suggest)
+    rep = SY.run_all(root, with_suggest=not args.no_suggest,
+                     goals=_parse_goal(getattr(args, 'goal', None)))
     if args.json:
         print(json.dumps(rep, ensure_ascii=False, indent=2))
     else:
@@ -567,11 +712,26 @@ def build_parser():
     p.add_argument('--html', action='store_true',
                    help='另存一份独立 HTML 报告到 reports/，给不在这个仓库里的人看')
     p.add_argument('--by', default='check', help='建单署名（默认 check）')
+    p.add_argument('--goal', default=None,
+                   help='临时给目标，如 "s1=90,s3=95"；不给就读 <目录>/.governor/goals.json')
     p.add_argument('--changed', action='store_true',
                    help='只查 git 改动的 .py（pre-commit 用；不跑全仓 S2/S3/S6）')
     p.add_argument('--strict', action='store_true',
                    help='配 --changed：出现会扩散的问题（克隆/撞名/影子文件）时非零退出')
     p.set_defaults(func=cmd_check)
+
+    p = sub.add_parser('tune',
+                       help='调优会话：出任务书给模型 → 收它的判断 → 落工单')
+    p.add_argument('action', nargs='?', default='brief',
+                   choices=['brief', 'apply', 'status'],
+                   help='brief=出任务书／apply=收模型交回的 JSON／status=看目标与上一轮')
+    p.add_argument('plan', nargs='?', default=None,
+                   help='apply 用：模型交回来的 JSON 路径')
+    p.add_argument('--path', default='.', help='项目根目录（默认当前目录）')
+    p.add_argument('--out', default=None,
+                   help='brief 用：写到文件而不是打印（建议 .governor/brief.md）')
+    p.add_argument('--by', default='tune', help='建单署名')
+    p.set_defaults(func=cmd_tune)
 
     return ap
 

@@ -22,8 +22,18 @@
 有验收命令、有超期天数，会被 s5 那条线追着算。to_tickets() 干这件事。
 
 目标从哪来：
-  默认用六条线各自的目标线（内建）。调用方可以传 goals 覆盖，
-  这就是「用户给系统目标」的接口——传进来的目标优先于内建。
+  默认用六条线各自的目标线（内建，写在 symptoms/thresholds.py）。
+  项目自己声明目标时（`.governor/goals.json`，或用 `--goal` 临时给），
+  传进来的 goals 优先于内建——这条接口就是「系统按目标自我调整」的入口。
+
+目标改什么、不改什么（这是这一条线的边界，越界就是另一回事了）：
+  · 改**排序**：目标 95 的线比目标 70 的线更急，同样的动作先做它。
+  · 改**差距**：`items` 里点名某个指标要多少，gaps 就按那个数算差多少。
+  · 不改**分数**：S1~S6 的分是判据算出来的，目标不能把它抬高或压低。
+    否则「把目标填低」就成了提分手段，分数一毛钱都不值了。
+
+所以这里进化的是「推荐」，不是「尺子」。尺子要人签字才动，
+推荐随目标立刻变——这两件事分开，系统才不会自己给自己松绑。
 """
 from __future__ import annotations
 
@@ -69,6 +79,92 @@ def _sev(r):
     if r.get('score') is None:
         return 0.0
     return max(0.05, (100 - r['score']) / 100.0)
+
+
+# ---------------- 目标线：把「用户的意图」翻译成排序 ----------------
+
+def goal_items(goals):
+    """按指标名给的目标值。`{'静默吞异常': 0, 'docstring覆盖率': 95}`"""
+    it = (goals or {}).get('items')
+    return it if isinstance(it, dict) else {}
+
+
+def goal_scores(goals):
+    """按线给的目标分。`{'s1': 90, 's3': 95}`"""
+    sc = (goals or {}).get('scores')
+    return sc if isinstance(sc, dict) else {}
+
+
+def _match_item(metric, items):
+    """指标名匹配。精确优先，其次包含——指标名带单位后缀（「静默吞异常（处）」），
+    人不会照着抄全，所以允许目标名是指标名的子串。"""
+    if not metric or not items:
+        return None
+    if metric in items:
+        return items[metric]
+    for k, v in items.items():
+        if k and k in metric:
+            return v
+    return None
+
+
+def _urgency(line_id, now, goals):
+    """紧迫度 = 1 + 离目标的分差/100。已达标或没给目标 → 1.0（不加急）。
+
+    没有这个乘数，「目标」就只是报告末尾的一行字：排序还是那套内建的，
+    填了目标和没填一个样。有了它，同一个仓库换一组目标，建议顺序立刻变。
+    """
+    tgt = S.to_num(goal_scores(goals).get(line_id))
+    now = S.to_num(now)
+    if tgt is None or now is None:
+        return 1.0
+    gap = tgt - now
+    return 1.0 + gap / 100.0 if gap > 0 else 1.0
+
+
+# 指标方向：这几个越高越好，其余越低越好。
+#
+# 为什么要一张表：gaps 只记「现在」和「目标」，不记方向。方向判反的后果不是
+# 数字难看，是模型据此给出相反的建议——「重复率 0.0085 目标 0.03」被当成差距，
+# 它会认真建议你去降低重复率，而你已经达标了。这种错比漏报更难发现，
+# 因为建议读起来完全合理。
+HIGHER_BETTER = ('cover_rate', 'docstring_rate', 'assert_rate', 'coverage')
+
+
+def _reached(metric, now, target):
+    """这条差距是不是已经达标了。None 当「不知道」，不判达标。"""
+    n, t = S.to_num(now), S.to_num(target)
+    if n is None or t is None:
+        return False
+    if metric in HIGHER_BETTER:
+        return n >= t
+    return n <= t
+
+
+def goal_view(lines, goals):
+    """目标进度：每条给了目标的线，现在多少、还差多少、达没达标。
+
+    没给目标的线不进这张表——「没设目标」和「目标 0 分」是两件事，
+    混在一起看的人会以为那几条不用管。
+    """
+    sc = goal_scores(goals)
+    if not sc:
+        return None
+    rows = []
+    for r in lines:
+        tgt = S.to_num(sc.get(r['id']))
+        if tgt is None:
+            continue
+        now = r.get('score')
+        rows.append({
+            'line': r['id'], 'name': r['name'],
+            'now': now, 'target': tgt,
+            'gap': None if now is None else round(tgt - now, 1),
+            'hit': now is not None and now >= tgt,
+        })
+    hit = sum(1 for x in rows if x['hit'])
+    return {'mission': (goals or {}).get('mission') or '',
+            'lines': rows, 'hit': hit, 'total': len(rows)}
 
 
 def _clean(evidence):
@@ -238,6 +334,14 @@ def run(root, lines=None, goals=None):
 
     # 没有坐标的建议一律丢弃：没有落点的建议是废话，不是建议。
     pool = [s for s in pool if s['evidence'] or s['line'] in ('s5', 's6')]
+
+    # 目标参与排序：给过目标的线按离目标的分差加急。目标变了顺序就变，
+    # 不用重新配置任何东西——这是「按目标自我调整」的全部实现，就这三行。
+    now_of = {r['id']: r.get('score') for r in lines}
+    if goals:
+        for s in pool:
+            s['urgency'] = round(_urgency(s['line'], now_of.get(s['line']), goals), 3)
+            s['score'] = round(s['score'] * s['urgency'], 4)
     pool.sort(key=lambda s: -s['score'])
 
     # 每条线最多出一条：三条都指向同一个病，等于只给了一个建议。
@@ -251,18 +355,30 @@ def run(root, lines=None, goals=None):
             break
 
     # 差距总表：六条线的目标线与现值，给人看「离目标多远」
-    gaps = []
+    # items 里点名的指标，用点名的数顶掉内建目标——不然报告说「还差 3」，
+    # 而用户明明写着「这个我要 0」，两句话打架。
+    gaps, overridden = [], 0
+    items = goal_items(goals)
     for r in lines:
         for g in r.get('gaps') or []:
-            gaps.append({'line': r['id'], 'name': r['name'],
-                         'metric': g['metric'], 'now': g['now'],
-                         'target': g['target'], 'label': g['label']})
+            tgt = _match_item(g['metric'], items)
+            row = {'line': r['id'], 'name': r['name'],
+                   'metric': g['metric'], 'now': g['now'],
+                   'target': g['target'], 'label': g['label']}
+            tv = S.to_num(tgt)
+            if tv is not None:
+                row['target'] = tv
+                row['from_goal'] = True
+                overridden += 1
+            row['reached'] = _reached(row['metric'], row['now'], row['target'])
+            gaps.append(row)
 
     return {
         'suggestions': picked,
         'pool_size': len(pool),
         'gaps': gaps,
-        'goals_overridden': bool(goals),
+        'goals_overridden': overridden,
+        'goal_view': goal_view(lines, goals),
     }
 
 

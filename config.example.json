@@ -335,12 +335,5 @@
  "redline": {
   "baseline": "state/baseline/redline.json",
   "sealed_at": ""
- },
- "goals": {
-  "_comment": "目标调优页的三轴。不填也能跑，只是那一页空着。",
-  "mission": "",
-  "returns": "",
-  "migrate_score": 0,
-  "items": []
  }
 }

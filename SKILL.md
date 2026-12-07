@@ -32,6 +32,12 @@ python gov.py check . --json            # 完整数据，你要解析就用这�
 python gov.py check . --changed         # 只查 git 改动的 .py（快，pre-commit 用）
 python gov.py check . --to-ticket       # 把发现落成工单，全部标「等复核」
 python gov.py check . --html            # 另存独立 HTML 报告到 reports/
+python gov.py check . --goal "s1=90"    # 临时给目标分，只影响排序不影响分数
+
+python gov.py tune brief                # 出调优任务书（给模型读的 prompt）
+python gov.py tune brief --out .governor/brief.md
+python gov.py tune apply plan.json      # 收模型交回的判断，校验后落工单
+python gov.py tune status               # 目标推进到哪、上一轮说了什么
 
 python gov.py status                    # 红线封了什么 / 工单池 / 上次体检分数
 
@@ -140,6 +146,38 @@ python gov.py check . --json > /tmp/after.json
 # 6. 发现的问题落单，不要自己修
 python gov.py check . --to-ticket
 ```
+
+## 调优会话：被叫来做判断时怎么办
+
+人被问「先改哪一处」的时候，需要的不是排序，是判断。这一段是你的活，不是脚本的活。
+
+```bash
+python gov.py tune brief --out .governor/brief.md
+```
+
+任务书里七节：目标、现状、差距、趋势、已有工单与驳回记忆、你不能做什么、你要交什么。
+**七节都要读完再动笔**，尤其第五节——里面是人已经否掉的建议，重复提一遍等于让这份报告失去可信度。
+
+判断的顺序（这个顺序比结论重要）：
+
+1. **先找一条动作同时收窄多条线差距的。** 有就排第一。合并克隆能同时降重复率、降行数、
+   降阅读难度，比「把分最低那条线修一修」值钱得多。
+2. **再看差距小但成本极低的。** 改个名字、补一句 docstring，十分钟的事，值得占一个位置。
+3. **差距大但成本高到要重构的，放进 `withheld` 并写清为什么忍住。**
+   `withheld` 比 `items` 更能说明你的判断力——你看到了什么、为什么先不做。
+4. **已达标的不提，已有人在做的不重复提。**
+5. **确实没什么值得做的，`items` 给空数组。** 凑三条比只给一条更糟。
+
+交回来之前自查四件事：
+
+- 每条 `title` 带具体对象吗？「优化重复代码」不行，「合并 lib/ 下三个 collect 实现」才行。
+- 每条 `accept` 是能跑的命令或能被数出来的状态吗？「代码更清晰」不算验收。
+- 每条 `evidence.path` 是磁盘上真有的文件吗？编的会被 `apply` 打回，而且会打回整条。
+- 超过 5 件了吗？只收前 5 件，剩下的等于白写。
+
+**判据的事只能提，不能改。** 觉得某条判据对这个项目不成立，写进 `criteria_notes`，
+一句「为什么不成立」就够。不要去改 `criteria.json`、`redlines.json`、`symptoms/thresholds.py`——
+那是尺子，改尺子让分数好看，是这个工具最想防的事。
 
 ## 这个工具的自我约束
 

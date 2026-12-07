@@ -172,7 +172,27 @@ def _diff(prev, cur):
     return out
 
 
-def run_all(root, with_suggest=True, record=True):
+def load_goals(root):
+    """项目的目标线：`<root>/.governor/goals.json`。
+
+    跟项目走，不跟工具走——同一个 gov.py 检查十个仓库，目标不能是同一份。
+    读不到、读坏了都返回 None，退回六条线的内建目标线：没有目标的仓库
+    照样能体检，只是「先做这三件」按内建阈值排序。
+
+    目标文件长这样（人写，不是工具生成）：
+        {"mission": "这个仓库三个月内要能交给别人接手",
+         "scores": {"s1": 90, "s3": 95},
+         "items": {"静默吞异常": 0, "docstring覆盖率": 95}}
+    """
+    try:
+        p = Path(root).resolve() / '.governor' / 'goals.json'
+        d = C.load_json(p, None)
+    except (OSError, ValueError):
+        return None
+    return d if isinstance(d, dict) else None
+
+
+def run_all(root, with_suggest=True, record=True, goals=None):
     """跑六条症状线：聚合、算总分、落历史、算与上次的差。"""
     root = Path(root).resolve()
     results = []
@@ -234,7 +254,8 @@ def run_all(root, with_suggest=True, record=True):
     if with_suggest:
         try:
             from symptoms import s4_tune
-            out['tune'] = s4_tune.run(root, lines=results)
+            g = goals if goals is not None else load_goals(root)
+            out['tune'] = s4_tune.run(root, lines=results, goals=g)
         except Exception as e:
             out['tune'] = {'suggestions': [], 'pool_size': 0, 'gaps': [],
                            'error': str(e)[:120]}
@@ -355,6 +376,24 @@ def render(report):
         o.append('  比上次：没有可比的指标变化。')
 
     tune = report.get('tune') or {}
+
+    # 目标进度摆在建议前面：先看「离目标多远」，再看「先做哪件」。
+    # 顺序反过来，人读到的是一堆动作，却不知道这些动作是为了什么。
+    gv = tune.get('goal_view')
+    if gv and gv.get('lines'):
+        o.append('')
+        o.append('  目标：%s' % (gv.get('mission') or '（没写 mission）'))
+        o.append('  ' + '-' * 76)
+        for r in gv['lines']:
+            if r['now'] is None:
+                now, tail = '—', '不适用'
+            else:
+                now = '%g' % r['now']
+                tail = '达标' if r['hit'] else '还差 %g' % r['gap']
+            o.append('  %-3s %-4s 现在 %-4s 目标 %-4s %s'
+                     % (r['line'].upper(), r['name'], now, '%g' % r['target'], tail))
+        o.append('  %d／%d 达标' % (gv['hit'], gv['total']))
+
     sugs = tune.get('suggestions') or []
     if sugs:
         o.append('')
