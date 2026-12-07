@@ -34,7 +34,7 @@ body:
       required: true
 
   - type: textarea
-    id: false
+    id: false_alarm
     attributes:
       label: When would this be a false alarm
       description: >
