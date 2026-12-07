@@ -27,7 +27,7 @@ ICON = GOV / 'assets' / 'gov.ico'
 LAUNCH = GOV / 'tools' / 'launch.py'
 
 
-def _can_import(exe, mod='PySide6'):
+def can_import(exe, mod='PySide6'):
     """跑一次 import 再说行不行。目录名新不代表这个解释器装了 GUI 库。"""
     import subprocess
 
@@ -62,7 +62,7 @@ def find_pythonw():
     # 3.11」会得出「3.11 没有 PySide6」的假结论（2026-12-08 实测），快捷方式
     # 于是绑到一个点开就报 ModuleNotFoundError 的解释器上。父进程自己行，就用父进程。
     here_pw = Path(sys.executable).with_name('pythonw.exe')
-    if here_pw.is_file() and _can_import(sys.executable):
+    if here_pw.is_file() and can_import(sys.executable):
         return here_pw
 
     cands = _candidates()
@@ -78,8 +78,8 @@ def find_pythonw():
     for pw in cands:
         if not pw.is_file():
             continue
-        exe = _python_for(pw)
-        if _can_import(exe):
+        exe = python_for(pw)
+        if can_import(exe):
             good.append((pw, exe))
         else:
             fallback = fallback or pw
@@ -124,15 +124,31 @@ def _candidates():
     return cands
 
 
-def _python_for(pw: Path) -> Path:
+def python_for(pw: Path) -> Path:
     """pythonw 旁边没有 python.exe 时就把 pythonw 当解释器用（-c 也能跑）。"""
     exe = pw.with_name('python.exe')
     return exe if exe.is_file() else pw
 
 
-TARGET = find_pythonw()
-LINK_NAME = '治理器.lnk'
-DESC = '治理器 · AI 项目治理面板'
+_TARGET = None
+
+
+def target() -> Path:
+    """The interpreter the shortcut should bind to.
+
+    Probed on first call, not at import: the probe really spawns interpreters and
+    runs `import PySide6` in each, and tools/launch.py imports this module to
+    reuse the same probe -- scanning the whole machine at import time would make
+    every launch slow.
+    """
+    global _TARGET
+    if _TARGET is None:
+        _TARGET = find_pythonw()
+    return _TARGET
+
+
+LINK_NAME = 'code-governor.lnk'
+DESC = 'code-governor - desktop panel'
 ARGS = f'"{LAUNCH}"'
 
 
@@ -147,7 +163,7 @@ def desktop_dir() -> Path:
 
 def build(dest: Path) -> Path:
     pylnk3.for_file(
-        str(TARGET), str(dest),
+        str(target()), str(dest),
         arguments=ARGS, description=DESC,
         icon_file=str(ICON), icon_index=0,
         work_dir=str(GOV), window_mode=pylnk3.WINDOW_NORMAL,
@@ -174,7 +190,7 @@ def verify(dest: Path) -> list[str]:
         if not ok:
             bad.append(f'{label}：期望 {e!r} 实际 {g!r}')
 
-    want('目标', lnk.path, str(TARGET), ci=True)
+    want('目标', lnk.path, str(target()), ci=True)
     want('参数', lnk.arguments, ARGS)
     want('工作目录', lnk.work_dir, str(GOV))
     want('图标', lnk.icon, str(ICON))
@@ -188,7 +204,7 @@ def verify(dest: Path) -> list[str]:
 
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    missing = [p for p in (TARGET, LAUNCH, ICON) if not p.exists()]
+    missing = [p for p in (target(), LAUNCH, ICON) if not p.exists()]
     if missing:
         for p in missing:
             print(f'缺件：{p}')
@@ -197,7 +213,7 @@ def main(argv=None) -> int:
     dest = desktop_dir() / LINK_NAME
     if '--dry-run' in argv:
         print(f'落点   {dest}')
-        print(f'目标   {TARGET}')
+        print(f'目标   {target()}')
         print(f'参数   {ARGS}')
         print(f'工作目录 {GOV}')
         print(f'图标   {ICON}')

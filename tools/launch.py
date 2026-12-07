@@ -53,13 +53,55 @@ def _report(err: str):
         app = QApplication.instance() or QApplication([])
         box = QMessageBox()
         box.setIcon(QMessageBox.Critical)
-        box.setWindowTitle('治理器没能启动')
-        box.setText('面板启动失败。完整回溯已写入：')
+        box.setWindowTitle('code-governor could not start')
+        box.setText('The panel failed to start. Full traceback:')
         box.setInformativeText(str(LOG_DIR / 'launch-error.log'))
         box.setDetailedText(err[-2000:])
         box.exec()
     except Exception:                # 有意忽略：弹窗起不来时只剩 stderr，不能二次崩
         pass
+
+
+def _has_qt() -> bool:
+    """这个解释器有没有 PySide6。起面板第一件事就是问这个。"""
+    try:
+        import PySide6  # noqa: F401
+    except Exception:
+        return False
+    return True
+
+
+def _relaunch_with_qt() -> bool:
+    """当前解释器没有 PySide6 就换一个有的重开自己。
+
+    为什么要有这一步：Windows 的 PATH 里，pythonw 常常被商店版别名占着
+    （WindowsApps 下那个 pythonw.exe）。那是个壳，双击它什么都不跑也不报错，
+    用户看到的就是「点了没反应」。绑到正确解释器的快捷方式不会中招，但双击
+    .bat、或者从别的环境 `py tools\\launch.py` 会。换得成就换，换不成再报错。
+
+    返回 True 只在 exec 失败时——成功的话这个进程已经被新进程替换，不返回。
+    """
+    if os.environ.get('GOV_RELAUNCHED'):
+        return False                     # 只换一次，换过去也没有就认了
+    try:
+        tools = str(GOV / 'tools')
+        if tools not in sys.path:
+            sys.path.insert(0, tools)
+        import make_shortcut as ms       # 复用同一套探测，不写第二份
+        exe = ms.find_pythonw()
+    except Exception:                    # 探测本身出错就别折腾，让下面正常报错
+        return False
+    if not exe or Path(exe).resolve() == Path(sys.executable).resolve():
+        return False
+    if not ms.can_import(ms.python_for(Path(exe))):
+        return False                     # 找到的也没有，换过去只会换个地方报错
+    env = dict(os.environ, GOV_RELAUNCHED='1')
+    argv = [str(exe), str(Path(__file__).resolve())] + list(sys.argv[1:])
+    try:
+        os.execve(str(exe), argv, env)
+    except OSError:
+        return False
+    return True
 
 
 def main(argv=None) -> int:
@@ -69,16 +111,17 @@ def main(argv=None) -> int:
     if str(GOV) not in sys.path:
         sys.path.insert(0, str(GOV))
 
+    if not _has_qt():
+        _relaunch_with_qt()
+
     if '--check' in argv:
         os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
         from PySide6.QtWidgets import QApplication
         import panel
         app = QApplication.instance() or QApplication([])
         w = panel.Panel()
-        msg = (f'ok tabs={w.tabs.count()} home={w.home_tabs.count()} '
-               f'redline={w.rl_table.rowCount()} goal={w.sg_table.rowCount()} '
-               f'align_src={w.al_src.rowCount()} clean={w.cl_obj.rowCount()} '
-               f'tickets={w.tk_table.rowCount()} check={w.ck_table.rowCount()}')
+        msg = (f'ok tabs={w.tabs.count()} cards={len(w.cards)} '
+               f'findings={w.ftable.rowCount()} tickets={w.ttable.rowCount()}')
         w.deleteLater()
         app.processEvents()
         # 落一份标记：从快捷方式/shell 起来时没有控制台，stdout 未必接得住，
