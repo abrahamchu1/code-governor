@@ -3,8 +3,14 @@
 [![check](https://github.com/abrahamchu1/code-governor/actions/workflows/check.yml/badge.svg)](https://github.com/abrahamchu1/code-governor/actions/workflows/check.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org)
+[![release](https://img.shields.io/github/v/release/abrahamchu1/code-governor)](https://github.com/abrahamchu1/code-governor/releases)
 
 **English** · [中文](README.zh-CN.md)
+
+[Why](#why-it-isnt-another-linter) · [Thirty seconds](#thirty-seconds) ·
+[See it work](#see-it-work) · [The six indicators](#the-six-indicators) ·
+[What it doesn't do](#what-it-doesnt-do) · [Layout](#layout) ·
+[Commands](#commands) · [Contributing](#contributing)
 
 > AI wrote it. Can you still read it?
 
@@ -323,6 +329,27 @@ The red-line list is written by a human; the tool won't decide for you which fil
 must not be touched. That's deliberate: a tool that installs its own gate is the
 most dangerous way this kind of thing fails.
 
+## What it doesn't do
+
+Worth reading before you point it at a real project, because every one of these is
+a decision, not a gap:
+
+- **It doesn't find bugs.** S5 counts swallowed exceptions and TODO markers. It
+  doesn't know whether your code is correct. A green S5 means "nothing obvious
+  here", not "this works".
+- **It doesn't fix anything.** No codemod, no auto-format, no rewriting. Every
+  change goes through a person. An auto-fixer would make the number better without
+  making the code better — which is the exact failure this exists to catch.
+- **It doesn't audit security.** `gate --action send` scans for the shape of a
+  credential before you send a file out. That is a seatbelt, not a security review.
+- **It doesn't know your intent.** A 200-line function that genuinely is one thing
+  scores the same as a 200-line function that should have been four. The score is
+  a prompt for a conversation, not a verdict.
+- **It doesn't call a model during `check`.** Scoring has to be reproducible
+  offline and cost nothing. Model judgment lives in `tune`, where a person reads it.
+- **It doesn't keep you from ignoring it.** Nothing stops you from deleting
+  `state/check_history.jsonl` and starting clean. It records; it doesn't police.
+
 ## For long-term use: adopt a project
 
 The thirty-second path is "check once and leave". To have it watch a project, adopt
@@ -366,6 +393,9 @@ criteria.json       criteria table (data, not code)
 redlines.json       red-line list (data, not code)
 config.example.json config template: copy to config.json and edit
 DESIGN.md           why it's built this way — trade-offs, not usage
+CONTRIBUTING.md     setup, gates, conventions, and what is out of scope
+SECURITY.md         what this does with your code, and what counts as a security bug
+.github/            CI, issue forms, pull request template
 ```
 
 ## Commands
@@ -428,6 +458,27 @@ One line in `SKILL.md` is worth a human's attention: when the score drops, first
 determine whether **the code got worse or the criteria were changed**. If it's the
 latter, you will find no corresponding regression in the code — which is precisely
 why this tool exists.
+
+## Contributing
+
+The most useful thing you can send is a **false positive** — the check flagged
+something that is fine. A scorer that cries wolf gets switched off within a week,
+and then it protects nothing. The thresholds here were tuned on one 40,000-line
+codebase; they will be wrong for yours, and that is the report worth having.
+
+- [False positive](.github/ISSUE_TEMPLATE/false-positive.yml) · [Bug](.github/ISSUE_TEMPLATE/bug.yml) · [New indicator](.github/ISSUE_TEMPLATE/indicator.yml)
+- [CONTRIBUTING.md](CONTRIBUTING.md) — setup, the three gates, code conventions,
+  and the things that are deliberately out of scope.
+
+What's actually wanted, in order:
+
+1. **False positives from real projects.** Two files are enough to reproduce one.
+2. **A recorded demo** — asciinema or a short GIF. The README has real output, but
+   nothing that moves.
+3. **Doc translations.** `README.zh-CN.md` exists; other languages are welcome.
+4. **`pipx install` packaging.** Not done because the tool assumes it sits next to
+   its own `lib/`; making that path-independent is a real refactor, not a
+   `pyproject.toml` with a few lines in it.
 
 ## Where it came from
 

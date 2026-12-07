@@ -1,0 +1,57 @@
+name: New indicator or rule
+description: Something else that goes wrong in vibe coding, and can be measured
+title: "[indicator] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The bar for a seventh indicator is high, and it is not "it would be nice to
+        measure". Five of the six exist because a specific thing went wrong and the
+        number would have shown it earlier. Read DESIGN.md §3 first — it says what
+        each indicator is *for*, and what was deliberately left out.
+
+  - type: textarea
+    id: failure
+    attributes:
+      label: What goes wrong
+      description: >
+        Describe the failure as it actually happens, not as a metric. "The AI
+        renames a function in three of four call sites and the fourth silently calls
+        the old one" beats "inconsistent references".
+    validations:
+      required: true
+
+  - type: textarea
+    id: measure
+    attributes:
+      label: What could be counted
+      description: >
+        It has to be countable from files on disk, without running the project and
+        without a model call. If it needs a model, it belongs in `tune`, not in the
+        score.
+    validations:
+      required: true
+
+  - type: textarea
+    id: false
+    attributes:
+      label: When would this be a false alarm
+      description: >
+        Every indicator here ships with the cases where it is wrong — that is what
+        keeps the score worth reading. Name the legitimate code that would trip it.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: existing
+    attributes:
+      label: Could one of the six already cover it?
+      options:
+        - No — it is a different question
+        - Maybe — S1 Standard
+        - Maybe — S2 Bloat
+        - Maybe — S3 Drift
+        - Maybe — S5 Defects
+        - Maybe — S6 Red lines
+        - Not sure

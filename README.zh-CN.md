@@ -2,8 +2,13 @@
 
 [![体检](https://github.com/abrahamchu1/code-governor/actions/workflows/check.yml/badge.svg)](https://github.com/abrahamchu1/code-governor/actions/workflows/check.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![release](https://img.shields.io/github/v/release/abrahamchu1/code-governor)](https://github.com/abrahamchu1/code-governor/releases)
 
 [English](README.md) · **中文**
+
+[为什么不是又一个 linter](#它为什么不是又一个-linter) · [三十秒跑一遍](#三十秒跑一遍) ·
+[十秒看见它抓什么](#十秒看见它抓什么) · [六个指标](#六个指标) ·
+[不做什么](#不做什么) · [目录](#目录) · [命令速查](#命令速查) · [怎么参与](#怎么参与)
 
 > AI 写的代码，改完你还看得懂吗。
 
@@ -289,6 +294,23 @@ python gov.py ticket block T-0007 --as ready   # 点头，这单才算接下
 红线清单要人写，工具不会替你决定「哪些文件不能动」。这是刻意的：
 一个会自己给自己上闸门的工具，是这套东西最危险的失效方式。
 
+## 不做什么
+
+指着一个真工程跑之前先看这一段，因为下面每一条都是决定，不是缺口：
+
+- **不找 bug。** S5 数的是被吞掉的异常和 TODO 标记，它不知道你的代码对不对。
+  S5 满分只说明「没看见明显问题」，不说明「它能跑对」。
+- **不替你改。** 没有 codemod、没有自动格式化、没有重写。每一处改动都要经过人。
+  自动修会让分数变好而代码没变好——那正是这东西存在的理由。
+- **不做安全审计。** `gate --action send` 只在你外发文件前扫一眼凭据的形态，
+  那是安全带，不是安全评审。
+- **不懂你的意图。** 一个 200 行的函数如果本来就是一件事，和那个本该拆成四件的
+  200 行函数，得分一样。分数是开口聊一次的理由，不是判决书。
+- **`check` 里不调模型。** 打分必须离线可复现、零成本。模型判断在 `tune` 里，
+  由人读。
+- **拦不住你无视它。** 没有东西能阻止你删掉 `state/check_history.jsonl` 从头开始。
+  它记录，不执法。
+
 ## 想长期用：接一个工程进来
 
 三十秒那条路是「查一次就走」。想让它长期盯着，需要把工程导入：
@@ -325,6 +347,9 @@ criteria.json       判据表（数据，不是代码）
 redlines.json       红线清单（数据，不是代码）
 config.example.json 配置模板：抄成 config.json 再改
 DESIGN.md           为什么这么设计——讲取舍不讲用法（中文副本 DESIGN.zh-CN.md）
+CONTRIBUTING.md     怎么参与：环境、三道闸、代码约定、以及什么明确不做
+SECURITY.md         它拿你的代码做什么，以及什么算安全漏洞
+.github/            CI、issue 表单、PR 模板
 ```
 
 ## 命令速查
@@ -368,6 +393,24 @@ cp SKILL.md .claude/skills/code-governor/SKILL.md
 两份文件的重点不是命令列表，是**禁止清单**——AI 最容易犯的四个错：自己改判据让分数好看、自己宣布合格、跳过登记改红线文件、把检出的问题自己批量修完。这四条都写死了，理由也写了。
 
 `SKILL.md` 里还有一句值得人读的：分数掉了先分清**是代码变差了，还是判据被人改了**。如果是后者，你在代码里找不到任何对应的退化——这正是这个工具存在的理由。
+
+## 怎么参与
+
+最有用的一份报告不是功能建议，是**误报**——它报了一条，而那其实没问题。
+一个天天喊狼来了的打分器，一周之内就会被关掉，然后它什么都保护不了。这里的
+阈值是在一个四万行的工程上调出来的，换你的代码库一定不准，那份不准就是最值得
+交回来的东西。
+
+- [误报](.github/ISSUE_TEMPLATE/false-positive.yml) · [Bug](.github/ISSUE_TEMPLATE/bug.yml) · [新指标](.github/ISSUE_TEMPLATE/indicator.yml)
+- [CONTRIBUTING.md](CONTRIBUTING.md) —— 环境、三道闸、代码约定，以及明确不做的事。
+
+真正想要的，按顺序：
+
+1. **真工程上的误报。** 两个文件就够复现一条。
+2. **一段录屏**——asciinema 或几秒的 GIF。README 里有真实输出，但没有会动的东西。
+3. **文档翻译。** 已经有 `README.zh-CN.md`，别的语言也欢迎。
+4. **`pipx install` 打包。** 没做是因为工具假定自己躺在自己的 `lib/` 旁边；
+   要做到路径无关是一次真重构，不是往 `pyproject.toml` 里写几行。
 
 ## 它从哪来
 

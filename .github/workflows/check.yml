@@ -1,23 +1,30 @@
-name: 体检
+name: check
 
-# 三种触发：
-#   push/PR  —— 改完就跑，掉分当场看见
-#   每周一   —— 没人改代码也会慢慢烂（依赖过期、文档腐烂），定期看一眼
-#   手动     —— Actions 页面点 Run workflow
+# Three triggers:
+#   push / PR  — run after every change, so a drop shows up immediately
+#   weekly     — code rots even when nobody touches it (deps age, docs drift)
+#   manual     — Run workflow on the Actions page
 on:
   push:
     branches: [main]
   pull_request:
   schedule:
-    - cron: '0 1 * * 1'        # 每周一 UTC 01:00（北京时间 09:00）
+    - cron: '0 1 * * 1'        # Mondays 01:00 UTC
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A newer push makes an in-flight run pointless. Cancel it rather than paying for
+# a report nobody will read.
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -25,67 +32,70 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: 单元测试
+      - name: Unit tests
         run: python -m unittest discover -s tests -v
 
-      - name: 英文输出审计
-        # 这条是防回潮的：已经翻了英文的命令，一旦有人加了一句中文没包 tr()，
-        # 英文用户就会看到半句中文，而作者看不见。闸门按实际输出判，不按改了多少行判。
+      - name: English output audit
+        # The anti-regression gate: once a command is translated, one string added
+        # without tr() puts half a Chinese sentence in front of an English reader,
+        # and the author never sees it. The gate judges real output, not line counts.
         run: python tools/i18n_audit.py
 
-      - name: 六线体检
+      - name: Six-line check
         id: check
         run: |
-          python gov.py check --json > "$RUNNER_TEMP/check.json"
+          python gov.py check --json --lang en > "$RUNNER_TEMP/check.json"
           python - <<'PY'
           import json, os, pathlib
           rep = json.loads(pathlib.Path(os.environ['RUNNER_TEMP'], 'check.json').read_text('utf-8'))
           out = []
-          out.append('## 体检 %s ／ 100 · %s' % (rep['score'], rep.get('grade', '')))
+          out.append('## Score %s / 100 · %s' % (rep['score'], rep.get('grade', '')))
           out.append('')
-          out.append('| 线 | 得分 | 结论 |')
+          out.append('| line | score | verdict |')
           out.append('|---|---|---|')
           for r in rep['lines']:
               s = r.get('score')
               out.append('| %s %s | %s | %s |' % (
                   r['id'].upper(), r['name'],
                   '—' if s is None else s,
-                  (r.get('summary') or '').replace('|', '／')[:160]))
+                  (r.get('summary') or '').replace('|', '/')[:160]))
           tune = rep.get('tune') or {}
           sugs = tune.get('suggestions') or []
           if sugs:
               out.append('')
-              out.append('### 先做这三件')
+              out.append('### Do these three first')
               for i, s in enumerate(sugs, 1):
                   out.append('%d. **%s**' % (i, s['action']))
-                  out.append('   - 为什么：%s' % s['why'])
-                  out.append('   - 验收：%s' % s['accept'])
+                  out.append('   - why: %s' % s['why'])
+                  out.append('   - done when: %s' % s['accept'])
           pathlib.Path(os.environ['GITHUB_STEP_SUMMARY']).write_text('\n'.join(out), encoding='utf-8')
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
               f.write('score=%s\n' % rep['score'])
           PY
 
-      - name: 调优任务书
-        # 给「想深挖一轮」的人：这份是 prompt，丢给 Claude/Cursor 就能拿到判断。
-        # CI 里不调模型——模型判断要人看着做，自动跑出来的建议没人复核等于没有。
+      - name: Tuning brief
+        # For anyone who wants to dig a level deeper: this is a prompt, not a report.
+        # CI does not call a model — model judgment is only worth having when a person
+        # reads it, and an unreviewed suggestion is the same as no suggestion.
         run: python gov.py tune brief --out "$RUNNER_TEMP/brief.md" || true
 
       - uses: actions/upload-artifact@v4
         with:
-          name: 体检报告
+          name: check-report
           path: |
             ${{ runner.temp }}/check.json
             ${{ runner.temp }}/brief.md
           if-no-files-found: ignore
 
-      - name: 分数线
-        # 门槛不是「多少分算好」，是「别烂穿」。定太高会变成天天红，
-        # 天天红等于没有红。想更严就改这个数，或者干脆删掉这一步。
+      - name: Score floor
+        # The floor is not "what counts as good", it is "do not rot through".
+        # Set it high and it goes red every day, and a permanently red check is the
+        # same as no check. Want it stricter? Change this number, or delete the step.
         run: |
           SCORE="${{ steps.check.outputs.score }}"
           MIN="${{ vars.MIN_SCORE || 80 }}"
-          echo "本次 $SCORE 分，门槛 $MIN 分"
+          echo "score $SCORE, floor $MIN"
           if [ "$SCORE" -lt "$MIN" ]; then
-            echo "::error::体检分数 $SCORE 低于门槛 $MIN"
+            echo "::error::score $SCORE is below the floor of $MIN"
             exit 1
           fi

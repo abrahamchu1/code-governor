@@ -1,0 +1,59 @@
+name: Bug
+description: It crashed, or it reported something that is plainly wrong
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If the number is wrong but nothing crashed, the **False positive** template is
+        a better fit — it asks for the one thing that matters there, which is why the
+        finding is wrong.
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command, and what came out.
+      render: text
+      placeholder: |
+        $ python gov.py check . --lang en
+        Traceback (most recent call last):
+        ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+
+  - type: input
+    id: python
+    attributes:
+      label: Python version and OS
+      description: "`python -V`; Windows / macOS / Linux."
+      placeholder: 3.11.5 on Windows 11
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "`git rev-parse --short HEAD`, or the release tag."
+      placeholder: v0.3.0
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Before submitting
+      options:
+        - label: I removed any real credentials from the pasted output.
+          required: true
+        - label: I ran it on the latest `main`, not on an older clone.
+          required: true

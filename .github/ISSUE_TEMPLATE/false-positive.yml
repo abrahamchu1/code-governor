@@ -1,0 +1,66 @@
+name: False positive
+description: The check flagged something that is actually fine
+title: "[false positive] "
+labels: ["false-positive"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A false positive is the most useful report this project can get — more useful
+        than a feature request. A scorer that cries wolf gets switched off within a
+        week, and then it protects nothing.
+
+        You do not need to know how the code works. You need the finding, and the
+        reason it is wrong.
+
+  - type: textarea
+    id: finding
+    attributes:
+      label: What it flagged
+      description: Paste the line from the report, including the `·` evidence sentence.
+      render: text
+      placeholder: |
+        S1  Standard  62  … 
+        · `load` is implemented 3 times identically (5 lines)  app.py
+    validations:
+      required: true
+
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it is wrong
+      description: >
+        The two identical functions are a deliberate copy, the long function is a
+        generated parser, the file really is dead but is kept for the migration —
+        whatever the reason. One sentence is enough.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: >
+        Ideally a minimal project — two files is plenty. Or say which of the six
+        indicators and which threshold you think is off.
+      placeholder: |
+        python gov.py check /path/to/minimal --lang en
+        S1 counts the two `_parse` functions in a.py and b.py as one clone group.
+        They are two protocols that happen to look alike.
+
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "`git rev-parse --short HEAD`, or the release tag."
+      placeholder: v0.3.0
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Before submitting
+      options:
+        - label: I ran it on the latest `main`, not on an older clone.
+          required: true
+        - label: I did not edit `criteria.json` or `redlines.json` to make the number look better.
+          required: true

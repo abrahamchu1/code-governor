@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: How the score is computed
+    url: https://github.com/abrahamchu1/code-governor/blob/main/DESIGN.md
+    about: Why a line scores 0 or "—", and which trade-offs were made on purpose. Most "why is this 62" questions are answered here.
+  - name: Why it flagged something that looks fine
+    url: https://github.com/abrahamchu1/code-governor/issues/new?template=false-positive.yml
+    about: Use the false-positive form — it asks for the one thing that matters, which is why the finding is wrong.
