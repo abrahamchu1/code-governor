@@ -38,6 +38,10 @@ DEFAULT_RULES = {
     'artifact_ratio': 0.90,     # 产物占总字节上限
     'daily_add_lines': 500,     # 两次体检之间允许的日均净增行数
     'code_lines_budget': None,  # 总行数预算，None=不限
+    # 死代码（2026-12-11 用户令「把检查死代码放在膨胀项下。定期检查」）。
+    # 前三类是确定的（不可达语句／恒假条件／零引用定义），第 4 类恒假守卫只作证据。
+    'dead_code_max': 0,         # 确定的死代码，超过就判违规
+    'dead_guard_max': None,     # 疑似死守卫，None=只报证据不计违规
 }
 
 
@@ -228,6 +232,22 @@ def run(root):
             tr('代码总行数', 'total code lines'),
             tr('行', ' lines'), weight=code['lines'] / 10000.0)
 
+    # 死代码：写得出来、永远不会执行的那部分（2026-12-11 用户令）。
+    # s2_deadcode 自己判不了「该不该留」，只判「跑不跑得到」；
+    # 疑似死守卫（D 类）默认只作证据，因为「全仓没有产出这个值」有时是
+    # 外部系统送进来的（券商回报的 status 之类），机器分不清。
+    from symptoms import s2_deadcode as DC
+    dc = DC.scan(root)
+    dc_n, dc_ev = DC.summarize(root, dc)
+    dc_total = dc_n['unreachable'] + dc_n['const_false'] + dc_n['dead_defs']
+    if rules.get('dead_code_max') is not None and dc_total > rules['dead_code_max']:
+        hit('dead_code_max', dc_total, rules['dead_code_max'],
+            tr('死代码', 'dead code'), tr(' 处', ' places'), weight=dc_total / 5.0)
+    if rules.get('dead_guard_max') is not None and dc_n['dead_guard'] > rules['dead_guard_max']:
+        hit('dead_guard_max', dc_n['dead_guard'], rules['dead_guard_max'],
+            tr('疑似恒假守卫', 'guards that are probably never true'),
+            tr(' 处', ' places'), weight=dc_n['dead_guard'] / 10.0)
+
     # 评分：超标规则条数是主项。曲线从 thresholds 读，不写死 0/5。
     from symptoms import thresholds as T
     t_rule, f_rule = T.curve('s2_rules')
@@ -250,6 +270,7 @@ def run(root):
                           'artifacts are %.0f%% of total size — the bloat is not in the code (%s)')
                        % (art_ratio * 100, _mb(art['artifact_bytes'])),
                        kind='artifact_dominant', weight=art_ratio))
+    ev.extend(dc_ev)
 
     summary = tr(
         '代码 %d 个源文件（py %d／js·ts %d）／%d 行，'
@@ -269,6 +290,15 @@ def run(root):
     summary += tr('；规则 %d 条，超标 %d 条', '; %d rules, %d over the limit') % (len([k for k in rules if rules[k] is not None]), len(violations))
     if fat:
         summary += tr('；%d 个文件超过 %d 行', '; %d files over %d lines') % (len(fat), fat_limit)
+    if dc_total:
+        summary += tr('；死代码 %d 处（不可达 %d／恒假条件 %d／零引用定义 %d）',
+                      '; %d places of dead code (unreachable %d / always-false %d / '
+                      'zero-reference defs %d)') % (
+            dc_total, dc_n['unreachable'], dc_n['const_false'], dc_n['dead_defs'])
+    if dc_n['dead_guard']:
+        summary += tr('；疑似恒假守卫 %d 处待人工确认',
+                      '; %d guards that are probably never true, awaiting a human') % \
+            dc_n['dead_guard']
 
     return S.result(
         's2', tr('膨胀', 'Bloat'),
@@ -282,6 +312,9 @@ def run(root):
             'artifact_ratio': round(art_ratio, 3),
             'delta_lines': delta_lines, 'per_day': per_day,
             'rule_violations': len(violations), 'partial': code['partial'],
+            'dead_code': dc_total, 'dead_unreachable': dc_n['unreachable'],
+            'dead_const_false': dc_n['const_false'], 'dead_defs': dc_n['dead_defs'],
+            'dead_guard': dc_n['dead_guard'],
         },
         evidence=ev,
         # fat_file 的 now 是「几个文件」、limit 是「多少行」，两者不同量纲，

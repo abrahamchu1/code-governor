@@ -138,6 +138,40 @@ SPEC = {  # i18n: ok —— 每个字段中英成对写，取哪句由 _sp() 按
                                   accept_en='re-run check: the artifact share goes down '
                                             'while the code line count stays the same',
                                   kind='tune', sev='low'),
+        # 死代码（2026-12-11 用户令「放在膨胀项下」）。
+        # 可清的直接出单；「疑似恒假守卫」不出单——它要人先判「这个值是不是
+        # 外部系统送进来的」，机器判不了，出单只会变成人替机器做二次筛选。
+        'dead_unreachable': dict(code='dead-unreachable', count=None,
+                                 title='清掉 {n} 处不可达语句（{sample}）',
+                                 title_en='Remove {n} unreachable statements ({sample})',
+                                 why='return／raise 之后还写着代码，那段一次都不会执行，但占着行数让人以为它在生效',
+                                 why_en='there is code after a return / raise: it never '
+                                        'runs, yet it takes up lines and makes readers '
+                                        'think it does something',
+                                 accept='重跑 check：不可达语句归零',
+                                 accept_en='re-run check: unreachable statements reach zero',
+                                 kind='tune', sev='mid'),
+        'dead_const_false': dict(code='dead-const-false', count=None,
+                                 title='删掉 {n} 处恒不成立的 if／while（{sample}）',
+                                 title_en='Delete {n} if / while blocks that can never be '
+                                          'true ({sample})',
+                                 why='条件是字面量 False 或 0，块里的代码永远是死的',
+                                 why_en='the condition is the literal False or 0, so the '
+                                        'code inside is dead for good',
+                                 accept='重跑 check：恒假条件归零',
+                                 accept_en='re-run check: always-false conditions reach zero',
+                                 kind='tune', sev='mid'),
+        'dead_def': dict(code='dead-def', count='dead_defs',
+                         title='处置 {n} 处零引用定义（{sample}）',
+                         title_en='Deal with {n} definitions nothing references ({sample})',
+                         why='模块级函数／常量全仓没有第二个引用点——要么删，要么是动态调用（那就写清怎么调）',
+                         why_en='a module-level function or constant with no second '
+                                'reference anywhere — either delete it, or it is called '
+                                'dynamically (then write down how)',
+                         accept='重跑 check：零引用定义数下降，工程仍能跑',
+                         accept_en='re-run check: zero-reference definitions go down and '
+                                   'the project still runs',
+                         kind='tune', sev='mid'),
     },
     's3': {
         'orphan': dict(code='orphan', count='orphans',
@@ -219,6 +253,7 @@ RANK = {
     'clone': 3, 'collision': 3, 'shadow': 2, 'n_meaningless': 2,
     'c_long_func': 2, 'c_deep_nest': 1.5, 'c_unused_import': 1, 'n_func_case': 1,
     'fat_file': 3, 'artifact_dominant': 1,
+    'dead_unreachable': 3, 'dead_const_false': 3, 'dead_def': 2,
     'stale_doc': 3, 'orphan': 2, 'doc_missing': 2, 'no_docstring': 2, 'silent': 1,
     'swallow': 3, 'todo': 2,
 }
@@ -229,7 +264,10 @@ SKIP_KINDS = {'stale_ticket', 'stale_tune', 'fake_close', 'hub_unprotected',
               'zero_hit', 'long_func',
               # 规则违反不单独出单：具体动作已经挂在 fat_file／artifact 单里，
               # 再建一张「违反了 2 条规则」的单，人得自己再拆一遍。
-              'rule_violation'}
+              'rule_violation',
+              # 疑似恒假守卫不出单：它要人先判「这个值是不是外部系统送进来的」，
+              # 机器判不了。出成单等于让接单的人替机器做二次筛选。
+              'dead_guard'}
 
 
 def _sp(sp, field):
@@ -242,12 +280,21 @@ def _sp(sp, field):
 
 
 def _sample(evidence):
-    """样例说明：取前两条的文件名，给人一个能点开的落点。"""
+    """样例说明：取前两个**不同**文件的文件名，给人一个能点开的落点。
+
+    不去重会出现「（gov.py、gov.py）」这种标题：一类问题往往集中在同一个大文件的
+    头两处，而括号里的名字是给接单的人点开用的，重复等于没有第二个落点。
+    """
     names = []
-    for e in evidence[:2]:
+    for e in evidence:
         p = e.get('path') or ''
-        if p:
-            names.append(Path(p).name)
+        if not p:
+            continue
+        n = Path(p).name
+        if n not in names:
+            names.append(n)
+        if len(names) >= 2:
+            break
     return (tr('、', ', ').join(names) if names
             else tr('见单内坐标', 'see the coordinates inside the ticket'))
 

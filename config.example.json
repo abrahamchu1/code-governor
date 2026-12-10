@@ -193,13 +193,15 @@
   "shell_allow": []
  },
  "bloat": {
-  "_comment": "膨胀治理规则。S2 每次体检按这张表判，改这里不改代码。null=不限。行数单位是物理行；artifact_ratio 是产物占（代码+产物）总字节的比例；daily_add_lines 是两次体检之间允许的净增行数。",
+  "_comment": "膨胀治理规则。S2 每次体检按这张表判，改这里不改代码。null=不限。行数单位是物理行；artifact_ratio 是产物占（代码+产物）总字节的比例；daily_add_lines 是两次体检之间允许的净增行数。dead_code_max 是确定的死代码处数（不可达语句＋恒假条件＋零引用定义），默认 0；dead_guard_max 是疑似恒假守卫，null＝只作证据不计违规，因为「全仓没有产出这个值」有时是外部系统送进来的，机器分不清。",
   "fat_file_lines": 1500,
   "huge_file_lines": 3000,
   "lines_per_feature": 800,
   "artifact_ratio": 0.9,
   "daily_add_lines": 500,
-  "code_lines_budget": null
+  "code_lines_budget": null,
+  "dead_code_max": 0,
+  "dead_guard_max": null
  },
  "check": {
   "_comment": "六条症状线的权重、档位、打分曲线与阈值。改这里不改代码，改完下一次 check 立即生效。thresholds 是最常调的旋钮；weights/grade 改一次要想清楚，它决定总分怎么翻译成人话。",

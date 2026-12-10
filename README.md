@@ -180,7 +180,7 @@ done, do you still dare to change it?**
 | Indicator | When it starts to hurt | What gets measured |
 |---|---|---|
 | **Standard** | Everything starts to look the same; one feature, three implementations | duplicate code, long functions, deep nesting, placeholder names, same name different meaning |
-| **Bloat** | A file got too big for the AI to read in one pass; fixing A breaks B | file length, files per directory, whether a module is doing too many things |
+| **Bloat** | A file got too big for the AI to read in one pass; fixing A breaks B | file length, files per directory, whether a module is doing too many things, dead code that never runs yet still takes up lines |
 | **Drift** | The docs say one thing, the config another, the code a third | doc coverage, orphan files, public functions with no one-line description, code changed but docs not |
 | **Defects** | You can't find out why something broke, because the error was swallowed | TODO debt, silently swallowed exceptions, skipped tests |
 | **Red lines** | A few critical files got edited in passing and you found out later | are hub files protected; have the red lines ever actually blocked anything |

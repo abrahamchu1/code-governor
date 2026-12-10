@@ -276,7 +276,8 @@ One line per code file. Read this table before changing code; it saves re-derivi
 | `symptoms/thresholds.py` | Threshold layer. Weights, grades, curves and per-line knobs all read from `config.json`, with defaults as fallback |
 | `symptoms/s1_standard.py` | Standard: duplicate code, same source different name, same name different meaning, long functions, deep nesting, placeholder names, unused imports |
 | `symptoms/s1_js.py` | Frontend supplement for S1: no AST for JS/TS, so regex and structural features |
-| `symptoms/s2_bloat.py` | Bloat: file length, files per directory, lines per feature, artifact ratio |
+| `symptoms/s2_bloat.py` | Bloat: file length, files per directory, lines per feature, artifact ratio, dead code |
+| `symptoms/s2_deadcode.py` | Dead code under S2: unreachable statements, always-false conditions, zero-reference definitions (counted), guards comparing a field to a value nothing ever produces (evidence only, a human decides) |
 | `symptoms/s3_drift.py` | Drift: doc coverage, orphan files, silent files, docstrings, stale docs |
 | `symptoms/s5_bug.py` | Defects: TODO debt, swallowed exceptions, skipped tests |
 | `symptoms/s6_redline.py` | Red lines: are hub files protected, did red lines ever block anything. Reads `<project>/redlines.json` first, so red lines follow the project rather than the tool; a group that covers none of the project's files counts as no group |

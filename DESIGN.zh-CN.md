@@ -231,7 +231,8 @@ key 表会漂。改了一句中文，忘了改 key，英文留在旧措辞上—
 | `symptoms/thresholds.py` | 阈值层。权重、档位、曲线、各线旋钮全从 `config.json` 读，缺键用默认值兜底 |
 | `symptoms/s1_standard.py` | 规范：重复代码、同源异名、同名不同义、超长函数、深嵌套、空壳命名、无用 import |
 | `symptoms/s1_js.py` | 规范的前端补充：JS/TS 没有 ast，用正则和结构特征判 |
-| `symptoms/s2_bloat.py` | 膨胀：文件行数、目录文件数、每功能点行数、产物占比 |
+| `symptoms/s2_bloat.py` | 膨胀：文件行数、目录文件数、每功能点行数、产物占比、死代码 |
+| `symptoms/s2_deadcode.py` | 膨胀下的死代码：不可达语句、恒假条件、零引用定义（这三类算违规）；「某字段 == 某字面量但全仓从不产出该值」的守卫只作证据，由人判 |
 | `symptoms/s3_drift.py` | 漂移：文档覆盖、孤儿文件、沉默文件、docstring、文档过期 |
 | `symptoms/s5_bug.py` | 缺陷：TODO 债务、静默吞异常、被跳过的测试 |
 | `symptoms/s6_redline.py` | 红线：枢纽文件有没有保护、红线真的拦过东西没有。先读 `<工程>/redlines.json`，红线跟着工程走而不是跟着工具走；一条都没覆盖本工程文件的组，按「没有组」算 |
