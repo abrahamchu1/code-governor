@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT))
 from lib import adopt as A          # noqa: E402
 from lib import align as AL         # noqa: E402
 from lib import brief as B          # noqa: E402
+from lib import common as C         # noqa: E402
 from lib import mdanchor as MA      # noqa: E402
 from lib import map as M            # noqa: E402
 from lib import rsign as RS         # noqa: E402
@@ -267,6 +268,47 @@ class AnchorTest(unittest.TestCase):
         self.assertNotIn('notes.md', rels)          # 非判据形态
         self.assertNotIn('2026-12-11.md', rels)     # 日期产出
         self.assertEqual(g['denominator']['seen'], 3)
+
+
+class CatalogGapsTest(unittest.TestCase):
+    """名册把「真欠账」与「候选」分开。算错就会两头都错：
+    名册外的混进待补（永远还不完），或名册内缺文件却不报（账本看着齐）。"""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp(prefix='gov_cat_')
+        self.root = Path(self.d)
+        (self.root / 'RULES.md').write_text('必须一\n不得二\n一律三\n', encoding='utf-8')
+        (self.root / 'POLICY.md').write_text('必须一\n不得二\n一律三\n', encoding='utf-8')
+        (self.root / 'catalog.json').write_text(json.dumps(
+            {'groups': [{'name': 'g', 'docs': ['RULES.md', 'GONE.md']}]},
+            ensure_ascii=False), encoding='utf-8')
+        self._old = C.GOV_HOME
+        C.GOV_HOME = self.root
+
+    def tearDown(self):
+        C.GOV_HOME = self._old
+
+    def test_catalog_splits_owed_from_candidates(self):
+        g = AL.gaps({'facts': []}, {}, [{'include': [self.root.as_posix()]}])
+        d = g['denominator']
+        self.assertEqual(d['catalog'], 2)                 # 名册两份
+        self.assertEqual(d['catalog_anchored'], 0)        # 一条断言都没有
+        self.assertIn('GONE.md', g['catalog_missing'])    # 列了但文件不在
+        names = [Path(x).name for x in g['catalog_pending']]
+        self.assertIn('RULES.md', names)
+        self.assertNotIn('POLICY.md', names)              # 名册外不算待办
+        cands = [Path(x[0]).name for x in g['out_of_catalog']]
+        self.assertEqual(cands, ['POLICY.md'])            # 只进候选池
+        keep = [Path(x[0]).name for x in g['suspect_no_anchor']]
+        self.assertEqual(keep, ['RULES.md'])              # 名册内的留在待补一栏
+
+    def test_no_catalog_keeps_old_behaviour(self):
+        (self.root / 'catalog.json').unlink()
+        g = AL.gaps({'facts': []}, {}, [{'include': [self.root.as_posix()]}])
+        self.assertEqual(g['denominator']['catalog'], 0)
+        names = [Path(x[0]).name for x in g['suspect_no_anchor']]
+        self.assertIn('RULES.md', names)                  # 退回按形态判断
+        self.assertIn('POLICY.md', names)
 
 
 class AdoptTest(unittest.TestCase):

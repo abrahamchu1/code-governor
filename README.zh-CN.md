@@ -505,12 +505,23 @@ python gov.py hourly                     # 每小时那一趟：只看红线与�
 python gov.py redline sign --by <名字>   # 给红线清单签字（人的动作）
 python gov.py criteria sign --by <名字>  # 给判据表签字（元规则的另一半）
 python gov.py align heal --write         # 让文档锚点跟上句子
+python gov.py align gaps --scope scope.json  # 到底欠多少账：按名册算，不按扫到的份数
 python gov.py adopt <目录>               # 登记前先勘查
 
 python -m unittest discover -s tests     # 测试
 ```
 
 全部子命令用 `python gov.py --help` 看，每个都有 `--help`。
+
+### 名册：什么才算欠账
+
+`align gaps` 只回答一件事——哪几份文档写着规则，却没有锚点记着这些规则在哪一行。
+它以前答的是「所有读起来像在写规则的文档」，这个数永远偏大：取证快照、草稿、
+写给自己的笔记都符合那个形态，于是清单永远清不完，也就没人照着做。
+
+把 `catalog.example.json` 抄成 `catalog.json`，分母就变了：名册里没有锚点的算欠账，
+名册外的一律降成候选池。要管候选，先把它加进名册——入册是个决定，所以留给人，
+工具不替你做。没有这份文件就还是按形态判断，行为不变。
 
 ## 给 AI 用
 

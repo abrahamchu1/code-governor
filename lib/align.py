@@ -52,7 +52,7 @@ from lib.i18n import tr
 # 判据句的形态：含阈值或强制词。用来认出「这份文档该有锚点」，
 # 不是用来判对错——真正的判定在线路里，这里只挑欠账入口。
 _RULE_WORDS = re.compile(  # i18n: ok
-    r"(必须|不得|一律|禁止|上限|下限|额度|阈值|不低于|不超过|≥|≤"
+    r"(必须|不得|一律|禁止|上限|下限|阈值|不低于|不超过|≥|≤"
     r"|\bmust\b|\bnever\b|\bforbidden\b|\bthreshold\b|\bmax(?:imum)?\b"
     r"|\bmin(?:imum)?\b|\bat most\b|\bno less than\b)")
 
@@ -177,16 +177,60 @@ def _is_rule_doc(md: Path):
     return any(k in name for k in _RULE_DOC_WORDS)
 
 
+def _load_catalog(variables=None):
+    """名册：哪几份文档才算「该挂断言」的真源。
+
+    为什么要有名册（2026-12-12 从内部版同步过来的口径）：
+      「扫出来的像判据的句子」和「人挑出来该管的文档」从来不是同一批。按形态扫，
+      份数总是偏多——`references/` 下的取证快照、写给自己看的规格草稿都会命中，
+      于是 gaps 永远报一堆「待补」，补进去又没人同意。名册把这两个口径分开：
+      名册内的未挂＝真欠账，名册外的一律降级成候选池（要管它先入册）。
+
+    文件缺失或读坏一律返回 None——那就退回按形态判断的老行为，不能因为
+    没有名册就报「零欠账」。
+
+    格式（`catalog.json`，与 criteria.json 同级）：
+      {"groups": [{"name": "规则", "docs": ["docs/RULES.md", "$ROOT/SPEC.md"]}]}
+    """
+    p = C.GOV_HOME / 'catalog.json'
+    if not p.is_file():
+        return None
+    try:
+        d = json.loads(p.read_text(encoding='utf-8')) or {}
+    except (OSError, ValueError):
+        return None
+    out = {}
+    for g in d.get('groups') or []:
+        for rel in (g or {}).get('docs') or []:
+            try:
+                p = Path(_expand(rel, variables))
+            except (ValueError, TypeError, OSError):
+                continue
+            # 相对路径按本文件所在目录解析：catalog 与 criteria.json 同级，
+            # 写 `docs/RULES.md` 就是「治理器旁边的 docs/RULES.md」。别的工程
+            # 要么写绝对路径，要么用 scope 里的 `$ROOT` —— 猜工程根会把名册
+            # 指到不相干的目录上去，比报「文件缺失」更坏。
+            if not p.is_absolute():
+                p = C.GOV_HOME / p
+            out[p.as_posix()] = rel
+    return out
+
+
 def gaps(doc, variables=None, areas=None):
     """整份没有锚点、却满是判据句的文档。
 
     分母要能自己说话：不给分母，「盘上有一千份 md 只盖了几份」这种结论
     就永远是拿毛数除出来的假指标。
+
+    有 `catalog.json` 时另给一层账：名册内待补（真欠账）／名册外候选池／
+    名册列了但文件不在。看不懂的三类先在文件里说清，不要用「待补」一个词盖住。
     """
     variables = variables if variables is not None else {}
-    out = {"suspect_no_anchor": [],
+    out = {"suspect_no_anchor": [], "catalog_pending": [], "out_of_catalog": [],
+           "catalog_missing": [],
            "denominator": {"seen": 0, "anchored": 0, "skip_dir": 0,
-                           "skip_date": 0, "skip_shape": 0, "rule_docs": 0}}
+                           "skip_date": 0, "skip_shape": 0, "rule_docs": 0,
+                           "catalog": 0, "catalog_anchored": 0}}
     anchored = set()
     for f in doc.get("facts") or []:
         if not f.get("src") or f.get("status") == "retired":
@@ -233,6 +277,24 @@ def gaps(doc, variables=None, areas=None):
                 hit = sum(1 for ln in lines if _RULE_WORDS.search(ln))
                 if hit >= 3:
                     out["suspect_no_anchor"].append((sp, hit))
+
+    # 名册那一层：名册列出的文档才是「该挂断言」的；名册外扫到的只进候选池。
+    catalog = _load_catalog(variables)
+    if catalog is not None:
+        den["catalog"] = len(catalog)
+        for abs_path, rel in sorted(catalog.items(), key=lambda kv: kv[1]):
+            if not Path(abs_path).is_file():
+                out["catalog_missing"].append(rel)
+                continue
+            if abs_path in anchored:
+                den["catalog_anchored"] += 1
+            else:
+                out["catalog_pending"].append(rel)
+        keep, out_of = [], []
+        for item in out["suspect_no_anchor"]:
+            (keep if item[0] in catalog else out_of).append(item)
+        out["suspect_no_anchor"] = keep
+        out["out_of_catalog"] = out_of
     return out
 
 
@@ -308,6 +370,33 @@ def run(args):
                      'excluded: mirror dirs %d, dated output %d, non-rule shape %d')
                   % (d['seen'], docs_n, d['anchored'], d['rule_docs'],
                      d['skip_dir'], d['skip_date'], d['skip_shape']))
+        c = d.get('catalog') or 0
+        if c:
+            print(tr('名册：%d 份（已挂 %d ／ 待补 %d ／ 文件缺失 %d）；名册外候选池 %d 份',
+                     'Catalog: %d docs (%d anchored / %d to add / %d missing); '
+                     '%d outside the catalog')
+                  % (c, d['catalog_anchored'], len(g['catalog_pending']),
+                     len(g['catalog_missing']), len(g['out_of_catalog'])))
+            for rel in g['catalog_missing']:
+                print(tr('    !! 名册列了但文件不在：%s',
+                         '    !! listed but missing: %s') % rel)
+            for rel in g['catalog_pending'][:20]:
+                print('    %s' % rel)
+            if len(g['catalog_pending']) > 20:
+                print(tr('    …… 另有 %d 份', '    ... %d more')
+                      % (len(g['catalog_pending']) - 20))
+            for rel, cnt in sorted(g['out_of_catalog'], key=lambda x: -x[1])[:5]:
+                print(tr('    候选 %3d 句  %s', '    candidate %3d lines  %s')
+                      % (cnt, rel))
+            if g['out_of_catalog']:
+                print(tr('    （名册外的要管它先入册：catalog.json；不入册就只是候选）',
+                         '    (to govern something outside the catalog, add it first; '
+                         'otherwise it stays a candidate)'))
+        else:
+            print(tr('没有 catalog.json：按文档形态判断哪些该挂断言。要有名册，'
+                     '参 catalog.example.json —— 名册内未挂才算真欠账。',
+                     'No catalog.json: deciding by doc shape. For a roster, copy '
+                     'catalog.example.json — only unanchored catalog docs count as owed.'))
         print(tr('疑似判据句、整份没锚点（%d）：',
                  'Looks like rules but has no anchors at all (%d):')
               % len(g['suspect_no_anchor']))

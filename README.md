@@ -584,6 +584,7 @@ python gov.py hourly                      # the hourly loop: red lines and claim
 python gov.py redline sign --by <name>    # sign the red-line list (a human's act)
 python gov.py criteria sign --by <name>   # sign the criteria table (the other half)
 python gov.py align heal --write          # let document anchors follow the sentence
+python gov.py align gaps --scope scope.json   # what is actually owed, per the roster
 python gov.py adopt <dir>                 # survey a directory before governing it
 
 python -m unittest discover -s tests      # tests
@@ -592,6 +593,19 @@ python tools/i18n_audit.py                # is --lang en really English everywhe
 
 Every subcommand has `--help`; `python gov.py --help` lists them all. Add `--lang en`
 anywhere on the line to get English output.
+
+### The roster: what counts as owed
+
+`align gaps` answers one question — which documents carry rules but have no anchor
+recording where those rules live. It used to answer "every document that reads like
+it contains rules", and that number is always inflated: snapshots, drafts and notes
+to self match the shape too, so the list never empties and nobody works it.
+
+Copy `catalog.example.json` to `catalog.json` and the denominator changes. Documents
+on the roster without an anchor are owed; anything outside the roster drops to a
+candidate pool. To govern a candidate, add it to the roster first — that is a
+decision, so it stays yours, not the tool's. No `catalog.json` means the old
+shape-based behaviour, unchanged.
 
 ## For AI agents
 

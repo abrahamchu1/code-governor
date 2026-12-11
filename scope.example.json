@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "_comment": "扫描范围与变量表。抄成 scope.json 再改。variables 里的名字供 facts.json 与 catalog.json 的 src/docs 用（如 $ROOT/docs/RULES.md）；areas 是 align gaps 扫哪几个目录。不写变量表也能用，路径就写绝对路径。",
+  "variables": {
+    "ROOT": "D:/path/to/myproject"
+  },
+  "areas": [
+    {
+      "name": "文档",
+      "include": ["$ROOT/docs", "$ROOT/README.md"]
+    }
+  ]
+}
