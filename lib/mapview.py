@@ -7,7 +7,7 @@
 「缩到能看」的变换：
 
   1 **分组**：162 个文件画不下，按目录聚成块。块太大就往下切一段，
-    直到每块不超过 `max_files`（治理器 6 块，FusionDesk 二十来块）。
+    直到每块不超过 `max_files`（本工具 6 块，一个几十万行的工程二十来块）。
   2 **分层**：只看 `kind=import` 的边——`literal` 是「代码里提到了某个 .py」，
     不是依赖，画进来会把层级搞反（`lib/map.py` 的 docstring 里写了
     「gov.py map build」，于是 lib 看起来依赖 gov.py）。
@@ -23,15 +23,10 @@ from lib.i18n import tr
 
 # 一个块里最多放多少个文件：超过就往下切一段目录。
 # 110 是量出来的——治理器的 officers（55）和 tools（32）能各占一块，
-# FusionDesk 的 work（417）必须切开，engines（245）也要切。
+# 几万文件的工程里，`work`（417）与 `engines`（245）都必须切开。
 MAX_FILES = 110
 MAX_DEPTH = 3
 
-BOX_W = 168.0
-BOX_H = 58.0
-GAP_X = 26.0
-LAYER_H = 100.0
-PAD = 18.0
 
 
 # ---------------------------------------------------------------- 分组
@@ -74,7 +69,7 @@ def _split(rels, key, depth, max_files, max_depth):
 def groups(doc, max_blocks=12, max_files=MAX_FILES, max_depth=MAX_DEPTH):
     """返回 [{key,label,n,code,top}]，按 key 排序，稳定。
 
-    **默认只按第一段目录分块**：治理器 6 块、FusionDesk 5 块，一张图看完
+    **默认只按第一段目录分块**：本工具 6 块、目标工程 5 块，一张图看完
     程序由哪几块搭起来。切到二级只在顶层目录超过 `max_blocks` 时发生——
     平时就切，会把 736 个文件的工程画成 25 个框，那不叫结构图，叫目录树。
 
@@ -131,7 +126,7 @@ def edges_between(doc, gs, kind='import'):
     """返回 (确定边, 歧义边)，都是 {(a,b): 边数}。
 
     确定边＝源码里写的就是这条路径；歧义边＝只靠文件名猜中的。
-    **歧义边不进分层、不画实线**：FusionDesk 1052 条组间边里 947 条是猜的，
+    **歧义边不进分层、不画实线**：某工程 1052 条组间边里 947 条是猜的，
     拿它算依赖深度会得出一张假图——「17 个块各引用 9 份 `_roots.py`」。
     它照样有用（提示「这里可能有你没看见的引用」），所以单独计数给人看。
     """
@@ -238,102 +233,6 @@ def layers(keys, edges):
 
 # ---------------------------------------------------------------- 坐标
 
-def layout(doc, width=900.0, max_files=MAX_FILES):
-    """排成一张图：{boxes, edges, width, height}。
-
-    返回的坐标是「图坐标系」，不是屏幕坐标；控件负责按自己的宽度缩放。
-    """
-    gs = groups(doc, max_files=max_files)
-    if not gs:
-        return {'boxes': [], 'edges': [], 'width': width, 'height': 0}
-    keys = [g['key'] for g in gs]
-    ecount, amb = edges_between(doc, gs)
-    depth, sub = layers(keys, ecount)
-    gmap = {g['key']: g for g in gs}
-
-    n_layer = max(depth.values()) + 1 if depth else 1
-    rows = defaultdict(list)
-    for k in keys:
-        rows[depth[k]].append(k)
-    # 层内顺序：入度大的排前面（被最多块依赖的靠左，一眼看到地基），
-    # 同入度按名字，保证两次刷新位置不跳。
-    indeg = defaultdict(int)
-    for (_a, b), n in ecount.items():
-        indeg[b] += n
-    for r in rows.values():
-        r.sort(key=lambda k: (-indeg[k], k))
-
-    # 层内换行：一行放不下就折，别把图拉成一条横线。
-    pos = {}
-    y = PAD
-    for d in range(n_layer - 1, -1, -1):     # 从上往下画：层号大的在上
-        row = rows.get(d) or []
-        if not row:
-            continue
-        per_line = max(1, int((width - 2 * PAD + GAP_X) // (BOX_W + GAP_X)))
-        lines = [row[i:i + per_line] for i in range(0, len(row), per_line)]
-        for line in lines:
-            used = len(line) * BOX_W + (len(line) - 1) * GAP_X
-            x = (width - used) / 2.0
-            for k in line:
-                pos[k] = (x, y)
-                x += BOX_W + GAP_X
-            y += BOX_H + 26.0
-        y += LAYER_H - BOX_H - 26.0
-
-    boxes = []
-    for k in keys:
-        if k not in pos:
-            continue
-        g = gmap[k]
-        x, yy = pos[k]
-        boxes.append({'key': k, 'label': g['label'], 'n': g['n'], 'code': g['code'],
-                      'top': g['top'], 'x': x, 'y': yy, 'w': BOX_W, 'h': BOX_H,
-                      'depth': depth[k], 'in': indeg[k]})
-
-    es = []
-    seen = set()
-    slot = 0
-    for (a, b), n in sorted(ecount.items(), key=lambda kv: (-kv[1], kv[0])):
-        if a not in pos or b not in pos:
-            continue
-        if (a, b) in seen:
-            continue
-        # 双向引用只画一条：「A→B 25、B→A 8」画成两根线，一根必然压在另一根上，
-        # 数字叠在一起谁也看不清。合并成「25 ⇄ 8」，粗细按主方向。
-        back = ecount.get((b, a), 0)
-        seen.add((a, b))
-        seen.add((b, a))
-        ax, ay = pos[a]
-        bx, by = pos[b]
-        da, db = depth[a], depth[b]
-        via = None
-        if da == db:
-            # 同层（环里那几块）。挨着就直连左右边；中间隔着别的块就绕到下方，
-            # 否则线会从第三块身上压过去（FusionDesk 的 work→engines 就横穿 app）。
-            if abs(bx - ax) < BOX_W + GAP_X * 1.6:
-                if ax <= bx:
-                    x1, y1, x2, y2 = ax + BOX_W, ay + BOX_H / 2, bx, by + BOX_H / 2
-                else:
-                    x1, y1, x2, y2 = ax, ay + BOX_H / 2, bx + BOX_W, by + BOX_H / 2
-            else:
-                x1, y1 = ax + BOX_W / 2, ay + BOX_H
-                x2, y2 = bx + BOX_W / 2, by + BOX_H
-                # 每条绕行的边各占一层，叠在同一条水平线上会糊成一根。
-                via = max(ay, by) + BOX_H + 24.0 + slot * 15.0
-                slot += 1
-        elif da > db:
-            # a 在上、b 在下：从 a 的底边下来，落在 b 的顶边
-            x1, y1, x2, y2 = ax + BOX_W / 2, ay + BOX_H, bx + BOX_W / 2, by
-        else:
-            # a 在下、b 在上：反向依赖，从 a 的顶边上去，落在 b 的底边
-            x1, y1, x2, y2 = ax + BOX_W / 2, ay, bx + BOX_W / 2, by + BOX_H
-        es.append({'a': a, 'b': b, 'n': n, 'back': back, 'amb': amb.get((a, b), 0),
-                   'rev': da < db, 'same': da == db, 'via': via,
-                   'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2})
-    extra = max([e['via'] - (y - PAD) for e in es if e.get('via')] or [0])
-    return {'boxes': boxes, 'edges': es, 'width': width,
-            'height': y + PAD + max(0.0, extra)}
 
 
 def stats(doc):

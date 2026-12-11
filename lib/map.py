@@ -283,7 +283,7 @@ def build(root, target=None):
             # **并且**点了要加载的那个文件名。只认机制+文件名，不认「薄壳」「转发」
             # 这类字样——字一改判据就失效；只认机制也不够，有些文件用
             # globals().update() 做别的事，会被误当成壳。
-            # `globals()[` 也算：elliott-weekly/_helpers/indicators.py 那种壳是
+            # `globals()[` 也算：`_helpers/indicators.py` 那种壳是
             # 逐个名字搬（`for _k,_v in vars(_mod).items(): globals()[_k]=_v`），
             # 只认 `globals().update(` 会把它一直报成「已分裂」。
             'fwd': ((('spec_from_file_location' in src) or ('globals().update(' in src)
