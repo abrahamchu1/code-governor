@@ -100,7 +100,7 @@ export GOV_LANG=en          # 或者设一次环境变量，CI 就是这么固�
 submit／verify／close／notaken／wontfix／delete／audit／pick／review）、`gate`
 （edit／pack／send）、`--to-ticket` 建出的单正文，以及所有 `--help`。
 
-`tools/i18n_audit.py` 在 CI 里真跑 27 条命令，漏出中文就构建失败——它量的是
+`tools/i18n_audit.py` 在 CI 里真跑 46 条命令，漏出中文就构建失败——它量的是
 「英文读者看到什么」，不是「改了多少行」。有两样它故意不判：一是
 `officers/align/source_audit.py`（独立入口，不是 `gov.py` 的子命令）；二是你自己的
 数据——工单标题、备注、红线标签是你写的，写的时候什么语言就保持什么语言。审计

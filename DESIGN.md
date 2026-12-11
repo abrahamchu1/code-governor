@@ -285,7 +285,7 @@ self-congratulation, the first is a fact. The static AST pass exists too, but on
 to locate misses in branches the dynamic run never reaches.
 
 **The covered commands are listed explicitly.** The audit's command list is the
-definition of "translated" — 27 commands today, `officers/align/source_audit.py`
+definition of "translated" — 46 command forms across 20 commands today, `officers/align/source_audit.py`
 deliberately outside it. A checker that reports "all good" while half the surface
 is untranslated is worse than no checker, so the list is written down rather than
 implied.

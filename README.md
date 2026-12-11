@@ -133,7 +133,7 @@ if it exists and falls back to the original otherwise — a machine translation 
 own reasoning is worse than the original, because next time you edit the Chinese
 nobody knows a second copy exists.
 
-`tools/i18n_audit.py` runs 27 commands under `--lang en` in CI and fails the build
+`tools/i18n_audit.py` runs 46 command forms under `--lang en` in CI and fails the build
 if Chinese comes back out. It measures what an English reader actually sees, not
 how many lines were changed. Two things it deliberately does not judge: the
 `officers/align/source_audit.py` tool (a separate entry point), and your own data —
