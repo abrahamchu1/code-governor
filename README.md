@@ -123,8 +123,15 @@ nobody writes `gov.py --lang en check`.
 Covered by `--lang en`: `check` (terminal, `--changed`, `--html`), `tune`, `status`,
 `init`, `claim`, `case`, `backlog`, `ticket` (list / show / new / block / start /
 run / submit / verify / close / notaken / wontfix / delete / audit / pick / review),
-`gate` (edit / pack / send), the body of the tickets `--to-ticket` files, and every
-`--help`.
+`gate` (edit / pack / send), `map`, `brief`, `redline`, `criteria`, `run`, `report`,
+`hourly`, `align`, `bloat`, `adopt`, the body of the tickets `--to-ticket` files, and
+every `--help`.
+
+One deliberate exception: **data is not translated.** A red line's `why`, a rule's
+`text`, a project's `label` are what a human wrote. English mode shows `<field>_en`
+if it exists and falls back to the original otherwise — a machine translation of your
+own reasoning is worse than the original, because next time you edit the Chinese
+nobody knows a second copy exists.
 
 `tools/i18n_audit.py` runs 27 commands under `--lang en` in CI and fails the build
 if Chinese comes back out. It measures what an English reader actually sees, not
@@ -329,6 +336,80 @@ The red-line list is written by a human; the tool won't decide for you which fil
 must not be touched. That's deliberate: a tool that installs its own gate is the
 most dangerous way this kind of thing fails.
 
+## Before you touch it: the brief and the map
+
+`check` looks backwards — what has this code become. The two commands below look
+**forwards**, at the thirty seconds before an edit. They exist because the failure
+this tool is built for is not "bad code", it's **information that isn't in front of
+you at the moment you act.**
+
+### `brief` — what does this path hit
+
+```bash
+python gov.py brief src/core.py
+```
+
+Answers exactly three questions: which red lines this path hits (absolute vs.
+advisory), which standing rules apply *and why*, and what else will move with it.
+It never blocks — blocking is `gate`'s job. A brief that judged would be a ninth
+officer nobody asked for.
+
+Three constraints, and they matter more than the output:
+
+1. **Everything is generated from `criteria.json` and `redlines.json`.** One hand
+   written copy of the rules means two copies, and two copies drift.
+2. **Only what's hit is listed.** Printing all standing rules every time is a
+   polite way of saying nothing.
+3. **If the map is stale, say so before the numbers.** An out-of-date blast radius
+   is worse than none: it looks precise.
+
+`brief --agents <project>` writes the managed block of that project's `AGENTS.md` —
+the file your coding agent reads automatically. It replaces only the block between
+`<!-- governor:begin -->` and `<!-- governor:end -->`, so a 17 KB hand-written
+entry file survives.
+
+### `map` — who imports whom
+
+```bash
+python gov.py map build -p .        # scan once, write state/map-<target>.json
+python gov.py map show              # hubs, copies, diverged files, ambiguous importspython gov.py map show --tree       # structure: which blocks, stacked how
+python gov.py map query lib/core.py # what imports it, what it imports, its twins
+```
+
+The red-line list is a **list**: a human writes it, one line at a time, and it is
+always incomplete. The dependency graph is a **relation**: scanned once, it is
+everything. On a real repository the list had five copies of one criterion in it
+and not one of them was listed.
+
+Three things it refuses to guess:
+
+- **Only what can be computed.** Imports via AST, plus `.py` literals inside
+  strings. A path assembled at runtime from `sys.path.insert` goes to `unresolved`;
+  a wrong edge is worse than a missing one, because a missing edge gets checked.
+- **Copies by content hash, never by name.** Normalised (CRLF → LF, trailing
+  whitespace) sha256 equality is "byte-identical"; the same name is only "several
+  files share a stem" — a lead, not a conclusion.
+- **Ambiguity shows up.** When one import name matches several files, every
+  candidate is recorded and marked `ambiguous`, and those edges **do not count
+  toward in-degree**. Counting them turns "1 file imports it" into "9 files import
+  it" — a fake blast radius that reads as precise.
+
+The map also separates four kinds of copy that look alike and are not:
+
+| kind | what it is | what to do |
+|---|---|---|
+| byte-identical | one file in two places in one tree | touch one, touch all |
+| packaging copy | release form of the same logic (`engines/` vs source) | differs by design; sync on release |
+| source + stub | the copies were turned into forwarding shells | resolved; edit the source |
+| diverged | believed identical, edited apart | the dangerous one — decide now |
+
+The last one is why this exists: byte-identical copies can be found by hash, but
+files that *used to be* identical cannot. Someone edits one, the others keep the
+old logic, and nothing anywhere reports it.
+
+Configure `map.mirror_dirs` in `config.json` if your packaging directory is not
+`engines/`. With no config at all, `map build -p <dir>` works on any directory.
+
 ## What it doesn't do
 
 Worth reading before you point it at a real project, because every one of these is
@@ -349,6 +430,18 @@ a decision, not a gap:
   offline and cost nothing. Model judgment lives in `tune`, where a person reads it.
 - **It doesn't keep you from ignoring it.** Nothing stops you from deleting
   `state/check_history.jsonl` and starting clean. It records; it doesn't police.
+- **It doesn't delete anything of yours.** A disk-cleaner officer belongs to the
+  operating system, not to the governance layer, and it has no business inside a
+  tool whose whole promise is "it only ever reports". The one destructive action
+  here is `ticket delete`, and it moves a ticket to the trash file, never a file.
+- **It doesn't do your product review.** "Are we making money / are users happy"
+  is your business's criteria, not a code metric. A three-bucket review of revenue,
+  efficiency and architecture exists in the private node this was extracted from;
+  it is bound to that node's data and does not ship here. `tune` is the part that
+  generalises, and it asks a person to read the answer.
+- **It doesn't ship a second UI.** `check --html` writes a standalone report you can
+  send; `panel` is a desktop app for daily use. A third, single-file web panel would
+  be a third place for the same numbers to drift apart.
 
 ## For long-term use: adopt a project
 
@@ -356,6 +449,9 @@ The thirty-second path is "check once and leave". To have it watch a project, ad
 it:
 
 ```bash
+# 0. survey the directory, then register it (draft by default; --apply to write)
+python gov.py adopt /path/to/project
+python gov.py adopt /path/to/project --apply --with-redline
 # 1. edit redlines.json: which files must not move, and why
 # 2. seal the baseline: fingerprint the protected files as they are now
 python gov.py init
@@ -421,12 +517,21 @@ does nothing when double-clicked is the worst kind of bug to chase.
 ## Layout
 
 ```
-gov.py              CLI entry point, all ten subcommands
+gov.py              CLI entry point; every subcommand lives here, the rest is in lib/
 panel.py            desktop panel: eight pages, read-only (optional, needs PySide6)
 panel_base.py       shared widget factory so every page looks like the same app
 lib/                foundation: paths and IO, credential scanning, ticket state machine,
                     gate, aggregation
+lib/map.py          dependency graph: AST imports + .py literals, copy detection by hash
+lib/mapview.py      the same graph reduced to blocks, layers and coordinates (pure functions)
+lib/brief.py        before-you-touch-it brief; also writes the managed block of AGENTS.md
+lib/rsign.py        signature state for criteria.json and redlines.json (digest, no proxy signing)
+lib/align.py        document anchors: line numbers follow the sentence, not the other way round
+lib/mdanchor.py     fold / fingerprint / locate one sentence in a file (hit, moved, fuzzy, lost)
+lib/adopt.py        survey a directory before registering it as a governed project
 lib/i18n.py         output language: tr(zh, en) dual-argument, no key table (see DESIGN)
+officers/redline.py the red-line officer: baseline vs. now, deny and paired entries
+officers/guard.py   the gate officer: files changed recently but never claimed
 lib/labels.py       display names for states, stuck-on codes, kinds, origins, officers
 symptoms/           six symptom lines, one file each, no cross-dependencies
 officers/align/     source parser (reused by S1: import graph, clone detection,
@@ -465,6 +570,22 @@ python gov.py ticket list                 # ticket board
 python gov.py gate --action edit -p path  # in-flight gate: may this file change
 python gov.py gate --action send -p file  # before sending: credential scan, refuse on hit
 python gov.py panel                       # desktop panel (needs pyside6)
+
+# the two commands the AI actually uses (see below)
+python gov.py brief <path>                # what does this path hit; what will it drag along
+python gov.py map build -p <dir>          # who imports whom; build the map once
+python gov.py map query <path>            # blast radius of one file: imported by, copies
+
+# baseline vs. now, and the officers that keep it honest
+python gov.py run                         # run the officers (dry by default)
+python gov.py run --live                  # persist; refreshes the daily digest
+python gov.py report                      # merge the latest verdicts into reports/
+python gov.py hourly                      # the hourly loop: red lines and claims only
+python gov.py redline sign --by <name>    # sign the red-line list (a human's act)
+python gov.py criteria sign --by <name>   # sign the criteria table (the other half)
+python gov.py align heal --write          # let document anchors follow the sentence
+python gov.py adopt <dir>                 # survey a directory before governing it
+
 python -m unittest discover -s tests      # tests
 python tools/i18n_audit.py                # is --lang en really English everywhere
 ```

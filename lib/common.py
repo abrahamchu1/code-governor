@@ -70,6 +70,17 @@ def load_json(path, default=None):
         raise SystemExit(tr(f'!! 读不了 {p}: {exc}', f'!! cannot read {p}: {exc}'))
 
 
+def load_verdicts(path):
+    """判据层（criteria／redlines／config）专用读法：缺文件算空，**读坏了当场炸**。
+
+    为什么不能沿用 `load_json(path, {})`：那个 default 会把「文件坏了」翻成
+    「清单是空的」，于是门拿到空清单就判「不在红线内」直接放行——一次手误的
+    逗号就能让全部绝对红线静默失效，而门还会打 green。实测过一次：红线清单写坏
+    一个 `{` 之后，`gate --action edit` 返回 ok=True，退出码 0。
+    """
+    return load_json(path) or {}
+
+
 def save_json(path, obj):
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -352,6 +363,14 @@ class Ctx:
 
 
 def status_of(findings):
+    """一次运行的判定等级。全部跳过时返回 SKIP，不返回 OK。
+
+    SKIP 与 OK 在排序上同秩（都不阻断），但**不是一回事**：没跑没法说「守住了」。
+    混成 OK，缺实现的官就会在日报里显示「通过」——那是最坏的一种绿灯。
+    """
+    levels = {f.get('level') for f in findings}
+    if levels and levels == {SKIP}:
+        return SKIP
     rank = 0
     for f in findings:
         rank = max(rank, _LEVEL_RANK.get(f.get('level'), 0))
@@ -368,6 +387,10 @@ def summarise(findings):
         bits.append(tr(f'{n[FAIL]} 项失败', f'{n[FAIL]} failed'))
     if n[WARN]:
         bits.append(tr(f'{n[WARN]} 项警告', f'{n[WARN]} warned'))
+    if not bits and n[SKIP]:
+        # 全是跳过时说「跳过」，不说「无异常」：没跑和跑过没问题是两件事，
+        # 混成一句会让人以为这条判据守住了。
+        bits.append(tr(f'{n[SKIP]} 项跳过', f'{n[SKIP]} skipped'))
     if not bits:
         bits.append(tr('无异常', 'nothing wrong'))
     return tr('，', ', ').join(bits)

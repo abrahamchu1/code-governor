@@ -337,5 +337,11 @@
  "redline": {
   "baseline": "state/baseline/redline.json",
   "sealed_at": ""
+ },
+ "map": {
+  "_comment": "系统地图（gov.py map）的两个旋钮。mirror_dirs 是「打包隔离副本」那一侧的目录：这些目录下的同名文件是同一份逻辑的发布形态，与源树那份内容必然不同（路径解析被内联进去），不算漂移。空数组＝不认任何打包目录，所有同名不同内容都算已分裂。ignore 是人已经定过性的「同名异物」，写一次以后不再混进待处置清单；也可以放 state/map-ignore.json，格式 {\"<target>\": {\"<stem>\": {\"kind\": \"namesake\", \"why\": \"...\"}}}。",
+  "mirror_dirs": [
+   "engines"
+  ]
  }
 }

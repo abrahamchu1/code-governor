@@ -19,6 +19,8 @@
 
 状态目录会挪到临时目录（GOV_STATE）再跑：工单标题、备注是人自己写的中文，
 混进「英文输出里还有没有中文」的判定，量到的就不是工具的翻译，是别人数据的语言。
+同理，criteria.json / redlines.json 里的规则条文也是人写的——命令把它原样念出来
+不算没翻。这类行按「正文里含一条数据原文」识别并单列，不混进闸门的计数。
 
 用法：
     python tools/i18n_audit.py              # 闸门 + 静态分布
@@ -31,6 +33,7 @@
 import argparse
 import ast
 import collections
+import json
 import os
 import pathlib
 import re
@@ -169,13 +172,78 @@ CASES = [
     ('gate pack', ['gate', '--action', 'pack', '--lang', 'en']),
     ('gate send', ['gate', '--action', 'send', '-p', 'nope.zip', '--lang', 'en']),
     ('backlog', ['backlog', '--lang', 'en']),
+    # 动手前的三条：简报、地图、签名。地图先 build 再问，否则每条都只报
+    # 「还没有地图」——那行英文过了，真正的输出没被测到。
+    ('map --help', ['map', '--help', '--lang', 'en']),
+    ('map build', ['map', 'build', '-p', '.', '--lang', 'en']),
+    ('map show', ['map', 'show', '--lang', 'en']),
+    ('map show --tree', ['map', 'show', '--tree', '--lang', 'en']),
+    ('map query', ['map', 'query', 'gov.py', '--lang', 'en']),
+    ('map hubs', ['map', 'hubs', '--top', '3', '--lang', 'en']),
+    ('map copies', ['map', 'copies', '--lang', 'en']),
+    ('brief --help', ['brief', '--help', '--lang', 'en']),
+    ('brief', ['brief', 'gov.py', '--lang', 'en']),
+    ('brief json', ['brief', '--json', 'gov.py', '--lang', 'en']),
+    ('redline', ['redline', '--lang', 'en']),
+    ('criteria', ['criteria', '--lang', 'en']),
+    ('run', ['run', '-q', '--lang', 'en']),
+    ('hourly', ['hourly', '--lang', 'en']),
+    ('align', ['align', '--lang', 'en']),
+    ('align gaps', ['align', 'gaps', '--lang', 'en']),
+    ('bloat', ['bloat', '--lang', 'en']),
+    ('adopt', ['adopt', '--lang', 'en']),
+    ('adopt survey', ['adopt', 'lib', '--lang', 'en']),
 ]
+
+
+def _data_strings(root):
+    """人写在数据文件里的中文原文：这些被念出来不算「没翻」。
+
+    收三处：两张签过字的清单，以及 .governor/ 下的调优目标与上一轮判断——
+    后者是人和模型写的，命令只是把上一轮的读数原样念回来。
+    长度门槛 6 是为了避免「红线」「规则」这种两字词把所有行都豁免掉。
+    """
+    out = []
+    files = [root / 'criteria.json', root / 'redlines.json']
+    files += sorted((root / '.governor').glob('*.json'))
+    for p in files:
+        if not p.exists():
+            continue
+        try:
+            data = json.loads(p.read_text(encoding='utf-8'))
+        except (ValueError, UnicodeDecodeError):
+            continue
+        stack = [data]
+        while stack:
+            cur = stack.pop()
+            if isinstance(cur, dict):
+                stack.extend(cur.values())
+            elif isinstance(cur, list):
+                stack.extend(cur)
+            elif isinstance(cur, str) and len(cur) >= 6 and ZH.search(cur):
+                out.append(cur)
+    return out
+
+
+def _is_echo(line, data):
+    """这行里的中文是从数据文件原样念出来的，不是命令自己写的文案。
+
+    两种念法都要认：全文照抄（`s in line`），以及为了版面截断过的——
+    截断可能切在开头、结尾或两头，所以按几个长度取行的尾巴去数据里找。
+    """
+    t = line.rstrip()
+    for s in data:
+        if s in t:
+            return True
+        for n in (60, 40, 24):
+            if len(t) >= n and t[-n:] in s:
+                return True
+    return False
 
 
 def dynamic_scan(root, cases=None):
     py = sys.executable
     gov = root / 'gov.py'
-    hits = []
     # 一份临时状态：工单与体检历史都写到这里，跑完就删。
     # 不这么做的话，审计会往真实 state/ 里塞测试工单，还会读到人写的标题。
     state = tempfile.mkdtemp(prefix='gov-i18n-')
@@ -189,6 +257,8 @@ def dynamic_scan(root, cases=None):
 
 def _scan(root, py, gov, state, env, cases):
     hits = []
+    data = _data_strings(root)
+    echoed = 0
     for label, tail in (cases or CASES):
         cmd = [py, str(gov)] + tail
         try:
@@ -200,9 +270,13 @@ def _scan(root, py, gov, state, env, cases):
             continue
         for stream in (r.stdout, r.stderr):
             for i, line in enumerate((stream or '').splitlines(), 1):
-                if ZH.search(line):
-                    hits.append((label, i, line.strip()[:78]))
-    return hits
+                if not ZH.search(line):
+                    continue
+                if _is_echo(line, data):
+                    echoed += 1
+                    continue
+                hits.append((label, i, line.strip()[:78]))
+    return hits, echoed
 
 
 def main():
@@ -226,9 +300,11 @@ def main():
     if a.static:
         return 0
 
-    dy = dynamic_scan(root)
+    dy, echoed = dynamic_scan(root)
     print('')
     print('动态：%d 行输出里还有中文（%d 条命令）' % (len(dy), len(CASES)))
+    if echoed:
+        print('  另有 %d 行是人写的数据原文（清单条文/调优记录），不计' % echoed)
     seen = set()
     for label, ln, t in dy:
         print('  [%s] %s' % (label, t))

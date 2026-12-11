@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import glob
+import importlib.util
 import json
 import os
 import subprocess
@@ -196,6 +197,199 @@ def glabel(group, key):
     if I18N.is_en():
         return group.get('label_en') or key
     return group.get('label') or key
+
+
+def cmd_align(args):
+    """锚点对账：行号追上 md 改动；报「改了却没账本管」的缺口（实现在 lib/align.py）。"""
+    from lib import align as A
+    return A.run(args)
+
+
+# ---------------------------------------------------------------- 官员
+
+# 官 → 实现文件名。只列有实现的：`run` 会跳过缺失的那几个并说明原因，
+# 不抛异常——一个人只装了其中两个官，不该连跑都跑不起来。
+MOD_MAP = {k: k for k in C.OFFICER_ORDER}
+MARK = {'OK': 'OK  ', 'WARN': 'WARN', 'FAIL': 'FAIL', 'SKIP': 'SKIP'}
+
+
+def _mod(key):
+    name = MOD_MAP.get(key)
+    if not name:
+        raise SystemExit(tr('!! 没有这个官：%s（可选：%s）',
+                            '!! no such officer: %s (available: %s)')
+                         % (key, ', '.join(MOD_MAP)))
+    path = C.OFFICERS_DIR / f'{name}.py'
+    if not path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location(f'gov_{name}', path)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def _officer_name(key):
+    """官员显示名。英文模式优先 name_en，没写就退回 key——不硬翻人写的中文名。"""
+    meta = ((C.load_json(C.CRITERIA_PATH, {}) or {}).get('officers')
+            or {}).get(key, {})
+    if I18N.is_en():
+        return meta.get('name_en') or key
+    return meta.get('name') or key
+
+
+def run_one(key, dry=True):
+    """跑一个官：落盘结果、记流水，返回它的判定等级。"""
+    ctx = C.Ctx(dry_run=dry)
+    t0 = C.now_iso()
+    started = time.time()
+    mod = _mod(key)
+    if mod is None:
+        ctx.skip('no-impl', tr('这个官还没有实现：officers/%s.py',
+                               'this officer has no implementation yet: '
+                               'officers/%s.py') % key)
+    elif not ((ctx.cfg.get('officers') or {}).get(key) or {}).get('enabled', True):
+        ctx.skip('disabled', tr('已停用', 'disabled in config'))
+    else:
+        try:
+            mod.check(ctx)
+        except Exception:
+            ctx.fail('officer-crash', tr('%s 官员自己崩了', 'the %s officer crashed') % key,
+                     traceback.format_exc()[-1500:])
+    findings = ctx.take()
+    return C.write_result(key, _officer_name(key), findings, ctx.metrics, ctx.notes,
+                          t0, time.time() - started, dry)
+
+
+def cmd_run(args):
+    """跑一遍所有官（或指定的几个），默认预演，--live 才落盘。"""
+    keys = (list(C.OFFICER_ORDER)
+            if (not args.officer or args.officer == 'all')
+            else [k.strip() for k in args.officer.split(',') if k.strip()])
+    dry = not args.live
+    results = []
+    for k in keys:
+        r = run_one(k, dry=dry)
+        results.append(r)
+        if not args.quiet:
+            print('[%s] %s %s' % (MARK.get(r['status'], r['status']).strip(),
+                                  _pad(r['name'], 10), r['summary']))
+            if args.verbose:
+                for f in r['to_human']:
+                    print('        - %s' % f['title'])
+    if args.json:
+        print(json.dumps([{k: r[k] for k in ('officer', 'name', 'status', 'summary',
+                                             'counts', 'to_human', 'metrics')}
+                          for r in results], ensure_ascii=False, indent=2))
+    if dry and not args.json:
+        print(tr('\n（预演：没写历史、没出日报。真落盘加 --live）',
+                 '\n(dry run: nothing written. Add --live to persist.)'))
+    if not args.json and not args.quiet:
+        from lib import rsign as RS
+        b = RS.banner()
+        if b:
+            print(tr('\n（%s）', '\n(%s)') % b)
+    if not dry and not args.json:
+        # 日报刷不刷不看 quiet：-q 只是少打几行，不该让日报停在上一轮。
+        try:
+            out = write_summary(silent=True)
+            if out and not args.quiet:
+                data = C.all_latest()
+                nf = sum(1 for d in data.values() if d['status'] == 'FAIL')
+                nw = sum(1 for d in data.values() if d['status'] == 'WARN')
+                print(tr('\n日报已刷新：%s（%d 失败 / %d 警告）',
+                         '\nDaily digest refreshed: %s (%d fail / %d warn)')
+                      % (out.name, nf, nw))
+        except Exception as exc:                                # noqa: BLE001
+            print(tr('\n日报没写成（%s）', '\ndigest not written (%s)') % exc)
+    bad = [r for r in results if r['status'] == 'FAIL']
+    return 2 if bad else 0
+
+
+def write_summary(silent=False):
+    """把各官最新结论写成 reports/<日期>-summary.md。
+
+    抽出来给 run 收尾也调用：否则会留下「上午已全 OK、汇总还写着凌晨的 2 项失败」
+    两份彼此矛盾的结论，人读日报可能拿到已经作废的那份。
+    """
+    data = C.all_latest()
+    if not data:
+        return None
+    fails = [(k, d) for k, d in data.items() if d['status'] == 'FAIL']
+    warns = [(k, d) for k, d in data.items() if d['status'] == 'WARN']
+    n_ok = len([k for k in data if data[k]['status'] == 'OK'])
+    lines = [tr('# 治理器日报 · %s', '# Governor daily digest · %s') % C.today_str(), '',
+             tr('检查里 **%d 项失败、%d 项警告、%d 个通过**。',
+                'This run: **%d failed, %d warned, %d passed**.')
+             % (len(fails), len(warns), n_ok), '',
+             tr('> 写于 %s（每次 run --live 收尾自动刷新）',
+                '> written %s (refreshed at the end of every run --live)')
+             % C.now_iso()[:16].replace('T', ' '), '']
+    if fails:
+        lines += [tr('## 要你决策的（按失败优先）', '## Needs your decision (failures first)'), '']
+        n = 0
+        for k, d in fails + warns:
+            for f in d.get('to_human') or []:
+                n += 1
+                lines.append('%d. **%s** · %s' % (n, d['name'], f['title']))
+                if f.get('detail'):
+                    lines += ['   ' + ln for ln in str(f['detail']).splitlines()[:4]]
+        if n > 5:
+            lines += ['', tr('> 超过 5 条。按总则，超出部分是噪声——先修规则，不是先修问题。',
+                             '> More than 5. By the standing rules the excess is noise: '
+                             'fix the rule before the problem.')]
+    else:
+        lines += [tr('## 无失败', '## No failures'), '',
+                  tr('全部通过。注意：全绿不等于没问题，等于这几条判据没抓到问题。',
+                     'All clear. Note: all green does not mean no problems — it means '
+                     'these criteria found none.')]
+    lines += ['', tr('## 各官摘要', '## Per-officer summary'), '']
+    for k in C.OFFICER_ORDER:
+        d = data.get(k)
+        if d:
+            lines.append('- **%s**（%s）：%s' % (d['name'], d['status'], d['summary'])
+                         if not I18N.is_en()
+                         else '- **%s** (%s): %s' % (d['name'], d['status'], d['summary']))
+    out = C.REPORTS_DIR / (  # i18n: ok
+        '%s-summary.md' % C.today_str() if I18N.is_en() else '%s-汇总.md' % C.today_str())
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')
+    if not silent:
+        print('\n'.join(lines))
+    return out
+
+
+def cmd_report(args):
+    data = C.all_latest()
+    if not data:
+        print(tr('没有可汇总的结果，先跑 gov.py run --live',
+                 'nothing to summarise; run gov.py run --live first'))
+        return 1
+    out = write_summary()
+    print(tr('\n已写：%s', '\nwritten: %s') % out.as_posix())
+    return 0
+
+
+def cmd_hourly(args):
+    """每小时只做两件事：看红线有没有动，看改动有没有登记。多跑一件都是噪声。"""
+    rows = []
+    bad = False
+    for k in ('redline', 'guard'):
+        r = run_one(k, dry=False)
+        rows.append(r)
+        bad = bad or r['status'] == 'FAIL'
+    stamp = datetime.now().strftime('%m-%d %H:%M')
+    if not bad:
+        print('[%s] %s %s' % (
+            stamp,
+            tr('红线未动，改动已登记。', 'red lines unmoved, changes claimed.'),
+            ' / '.join('%s %s' % (r['name'], r['status']) for r in rows)))
+        return 0
+    print('[%s] %s' % (stamp, tr('有失败项，需要人看：', 'failures need a human:')))
+    for r in rows:
+        if r['status'] != 'OK':
+            print('  [%s] %s %s' % (MARK.get(r['status'], r['status']).strip(),
+                                    r['name'], r['summary']))
+    return 2
 
 
 def cmd_status(args):
@@ -713,8 +907,168 @@ def cmd_check(args):
     return 0
 
 
-BLOAT_RULE_KEYS = ('fat_file_lines', 'huge_file_lines', 'lines_per_feature',
-                   'artifact_ratio', 'daily_add_lines', 'code_lines_budget')
+def cmd_redline(args):
+    """红线清单：看签名状态、签字。
+
+    只有这一个动作需要人做（签字），其余全是只读。代码不代签——`by` 必须写在
+    命令行上，谁签的字是要能追到人的事实。
+    """
+    from lib import rsign as RS
+    if (args.action or 'show') == 'sign':
+        r = RS.sign(args.by)
+        print(tr('已签：%s　%s　摘要 %s', 'signed: %s  %s  digest %s')
+              % (r['by'], r['at'], r['digest']))
+        print(tr('  此后清单再改，摘要就对不上，签名自动作废、要求重签。',
+                 '  any later edit to the list breaks the digest; the signature '
+                 'lapses and has to be redone.'))
+        return 0
+    st = RS.state()
+    if args.json:
+        print(json.dumps(st, ensure_ascii=False, indent=2))
+        return 0
+    print(tr('红线清单　%s', 'Red-line list  %s') % C.REDLINES_PATH.as_posix())
+    if st['ok']:
+        print(tr('  状态：已签', '  state : signed'))
+        print(tr('  签名：%s　%s', '  by    : %s  %s') % (st['by'], st['at']))
+        print(tr('  摘要：%s（与清单一致）', '  digest: %s (matches the list)')
+              % st['digest'])
+    else:
+        print(tr('  状态：草案 —— %s', '  state : draft — %s') % st['why'])
+        print(tr('  当前摘要：%s', '  digest now: %s') % st['digest'])
+        if st.get('signed_digest'):
+            print(tr('  签名摘要：%s（对不上）',
+                     '  signed digest: %s (does not match)') % st['signed_digest'])
+        print(tr('  签：gov.py redline sign --by <名字>',
+                 '  sign: gov.py redline sign --by <name>'))
+        print(tr('  signed-criteria 元规则：未签期间，官员输出按草案读，'
+                 '不得当作规则已生效的依据。',
+                 '  signed-criteria meta-rule: while unsigned, officer output reads '
+                 'as a draft and is not evidence that the rule is in force.'))
+    return 0
+
+
+def cmd_criteria(args):
+    """判据表：看签名状态、签字。
+
+    与 redline 同一个元规则的另半边。判据表可能签过字但没写摘要，之后又陆续
+    入了新判据——没有摘要就没人能证明「签完之后改没改」。摘要可以后补，但补录
+    只能向前锚定，所以补完仍判不生效，要人重签一次。
+    """
+    from lib import rsign as RS
+    if (args.action or 'show') == 'sign':
+        r = RS.criteria_sign(args.by)
+        print(tr('已签：%s　%s　摘要 %s', 'signed: %s  %s  digest %s')
+              % (r['by'], r['at'], r['digest']))
+        print(tr('  此后判据表再改（增删改任何一条 rules／total_rules／practices／officers），'
+                 '摘要就对不上，签名自动作废、要求重签。',
+                 '  any later edit to rules / total_rules / practices / officers breaks '
+                 'the digest; the signature lapses and has to be redone.'))
+        return 0
+    st = RS.criteria_state()
+    doc = C.load_verdicts(C.CRITERIA_PATH)
+    if args.json:
+        print(json.dumps(st, ensure_ascii=False, indent=2))
+        return 0
+    n_rules = len(doc.get('rules') or [])
+    n_meta = len(doc.get('total_rules') or [])
+    n_prac = len((doc.get('practices') or {}).get('items') or [])
+    n_off = len(doc.get('officers') or {})
+    print(tr('判据表　%s', 'Criteria  %s') % C.CRITERIA_PATH.as_posix())
+    print(tr('  覆盖：rules %d 条 · 元规则 %d 条 · 工程规范 %d 条 · 官员 %d 个',
+             '  covers: %d rules · %d meta-rules · %d practices · %d officers')
+          % (n_rules, n_meta, n_prac, n_off))
+    if st['ok']:
+        print(tr('  状态：已签', '  state : signed'))
+        print(tr('  签名：%s　%s', '  by    : %s  %s') % (st['by'], st['at']))
+        print(tr('  摘要：%s（与判据一致）', '  digest: %s (matches the criteria)')
+              % st['digest'])
+        return 0
+    print(tr('  状态：草案 —— %s', '  state : draft — %s')
+          % (tr('摘要后补，签名与当前判据是否一致不可证',
+                'digest backfilled; the signature cannot be shown to cover the '
+                'current criteria')
+             if st.get('backfilled') else st['why']))
+    print(tr('  当前摘要：%s', '  digest now: %s') % st['digest'])
+    if st.get('signed_digest') and st['signed_digest'] != st['digest']:
+        print(tr('  记录摘要：%s（对不上）',
+                 '  recorded digest: %s (does not match)') % st['signed_digest'])
+    if st.get('backfilled'):
+        print(tr('  说明：摘要 %s 于 %s 补录，签名在 %s。补录只能锚定此后不再改动——',
+                 '  note: digest %s was backfilled at %s, the signature is from %s; a '
+                 'backfill only anchors from then on —')
+              % (st.get('signed_digest'), (st.get('signed_digest_at') or '')[:19],
+                 (st.get('at') or '')[:19]))
+        print(tr('        签名当时那份内容与今天这份是否一致，凭摘要证明不了。',
+                 '        it cannot prove the signed content equals today\'s.'))
+        print(tr('        要生效只有一条路：重签一次，从此往后改动才抓得住。',
+                 '        the only way to make it count: sign again, so later edits '
+                 'are caught.'))
+    print(tr('  签：gov.py criteria sign --by <名字>',
+             '  sign: gov.py criteria sign --by <name>'))
+    print(tr('  signed-criteria 元规则：未生效期间，官员输出按草案读，'
+             '不得当作规则已生效的依据。',
+             '  signed-criteria meta-rule: while unsigned, officer output reads as a '
+             'draft and is not evidence that the rule is in force.'))
+    return 0
+
+
+def cmd_brief(args):
+    """动手前简报：给一组路径，看撞了哪条红线、总则哪几条适用。"""
+    from lib import brief as B
+
+    if args.agents:
+        cfg = C.load_json(C.CONFIG_PATH, {}) or {}
+        keys = (list((cfg.get('targets') or {})) if args.agents == 'all'
+                else [k.strip() for k in args.agents.split(',') if k.strip()])
+        rc = 0
+        for k in keys:
+            if args.dry_run:
+                md = B.agents_md(k, cfg=cfg)
+                if md is None:
+                    print(tr('[跳过] 没有登记这个工程：%s',
+                             '[skip] no such project registered: %s') % k)
+                    rc = 1
+                    continue
+                print(f'===== {k} =====')
+                print(md)
+                continue
+            r = B.write_agents(k, cfg=cfg, force=args.force)
+            print((tr('[写入] ', '[written] ') if r.get('ok')
+                   else tr('[未写] ', '[skipped] '))
+                  + '%s　%s' % (r.get('path') or k, r.get('why')))
+            if not r.get('ok'):
+                rc = 1
+        return rc
+
+    paths = args.path or []
+    if not paths:
+        print(tr('给一条路径：gov.py brief <路径> [更多路径...]',
+                 'give a path: gov.py brief <path> [more paths...]'), file=sys.stderr)
+        print(tr('或生成入口文件：gov.py brief --agents all',
+                 'or write the entry file: gov.py brief --agents all'), file=sys.stderr)
+        return 2
+    print(B.as_json(paths) if args.json else B.render(paths))
+    return 0
+
+
+# ---------------------------------------------------------------- 系统地图
+
+def cmd_adopt(args):
+    """工程导入：勘查 → 登记草案 → （--apply）写进配置（实现在 lib/adopt.py）。"""
+    from lib import adopt as A
+    return A.run(args)
+
+
+def cmd_bloat(args):
+    """膨胀治理规则：看、改（实现在 lib/bloat.py）。"""
+    from lib import bloat as BL
+    return BL.run(args)
+
+
+def cmd_map(args):
+    """系统地图：把「谁引用谁」变成可查的事实（实现在 lib/map.py）。"""
+    from lib import map as MAP
+    return MAP.run(args)
 
 
 # ---------------------------------------------------------------- 入口
@@ -729,6 +1083,27 @@ def build_parser():
     p.add_argument('--only', help=tr('只重封这几组（逗号分隔的组名），其余保留原基线',
                             're-seal only these groups (comma separated); the rest keep their baseline'))
     p.set_defaults(func=cmd_init)
+
+    p = sub.add_parser('run', help=tr('跑官员：每条判据跑一遍，默认预演',
+                                      'run the officers: every criterion once, '
+                                      'dry by default'))
+    p.add_argument('-o', '--officer', default='all',
+                   help=tr('逗号分隔，或 all（可选：%s）', 'comma separated, or all (%s)')
+                   % ', '.join(C.OFFICER_ORDER))
+    p.add_argument('--live', action='store_true', help=tr('真落盘（默认预演）', 'actually write (default: dry)'))
+    p.add_argument('--json', action='store_true')
+    p.add_argument('-q', '--quiet', action='store_true')
+    p.add_argument('-v', '--verbose', action='store_true')
+    p.set_defaults(func=cmd_run)
+
+    p = sub.add_parser('report', help=tr('合并日报：把各官最新结论写进 reports/',
+                                        'daily digest: write the latest officer '
+                                        'verdicts into reports/'))
+    p.set_defaults(func=cmd_report)
+
+    p = sub.add_parser('hourly', help=tr('每小时循环：只看红线与登记两件事',
+                                        'hourly loop: red lines and claims only'))
+    p.set_defaults(func=cmd_hourly)
 
     p = sub.add_parser('status', help=tr('一眼看完：红线、工单、上次体检',
                               'one screen: red lines, tickets, last check'))
@@ -877,6 +1252,132 @@ def build_parser():
                             'with --changed: exit non-zero on findings that spread '
                             '(clones / collisions / shadow files)'))
     p.set_defaults(func=cmd_check)
+
+    p = sub.add_parser('align', help=tr('判据对齐：文档锚点自愈、缺口报告',
+                                        'criteria alignment: heal document '
+                                        'anchors, report gaps'))
+    sub_al = p.add_subparsers(dest='what')
+    q = sub_al.add_parser('check', help=tr('只核对，不写盘', 'verify only, write nothing'))
+    q = sub_al.add_parser('heal', help=tr('对账并（--write）自愈行号',
+                                          'reconcile and (with --write) heal line numbers'))
+    q = sub_al.add_parser('gaps', help=tr('报了却没锚点管、疑似判据文档整份无锚点',
+                                          'docs full of rules but with no anchors'))
+    for q in (sub_al.choices.values()):
+        q.add_argument('--facts', default=None,
+                       help=tr('锚点账本（默认 .governor/facts.json）',
+                               'anchored ledger (default .governor/facts.json)'))
+        q.add_argument('--scope', default=None,
+                       help=tr('变量表与扫描范围（可选；没有变量就当普通路径）',
+                               'variable table and scan scope (optional)'))
+        q.add_argument('--write', action='store_true',
+                       help=tr('heal／check：把修正后的行号写回账本',
+                               'heal / check: write corrected line numbers back'))
+        q.add_argument('--init', action='store_true',
+                       help=tr('heal：首次给没有锚点的断言补锚',
+                               'heal: give anchors to entries that have none'))
+        q.add_argument('-v', '--verbose', action='store_true')
+    p.set_defaults(func=cmd_align, what='heal')
+
+    p = sub.add_parser('redline', help=tr('红线清单：看签名状态、签字'
+                                          '（signed-criteria 元规则）',
+                                          'red-line list: signature state, and signing '
+                                          '(the signed-criteria meta-rule)'))
+    p.add_argument('action', nargs='?', default='show', choices=['show', 'sign'])
+    p.add_argument('--by', help=tr('sign 用：谁签的字（必填，不代签）',
+                                   'for sign: whose signature (required, never '
+                                   'signed on someone\'s behalf)'))
+    p.add_argument('--json', action='store_true')
+    p.set_defaults(func=cmd_redline)
+
+    p = sub.add_parser('criteria', help=tr('判据表：看签名状态、签字'
+                                           '（signed-criteria 元规则）',
+                                           'criteria table: signature state, and '
+                                           'signing (the signed-criteria meta-rule)'))
+    p.add_argument('action', nargs='?', default='show', choices=['show', 'sign'])
+    p.add_argument('--by', help=tr('sign 用：谁签的字（必填，不代签）',
+                                   'for sign: whose signature (required, never '
+                                   'signed on someone\'s behalf)'))
+    p.add_argument('--json', action='store_true')
+    p.set_defaults(func=cmd_criteria)
+
+    p = sub.add_parser('brief', help=tr('动手前简报：给路径，出这次要注意的红线与总则',
+                                        'before-you-touch-it brief: which red lines '
+                                        'and standing rules this path hits'))
+    p.add_argument('path', nargs='*', help=tr('要改的路径，可以多条（目录也行）',
+                                              'paths about to change (directories work too)'))
+    p.add_argument('--json', action='store_true', help=tr('输出完整数据', 'full data as JSON'))
+    p.add_argument('--agents', metavar='KEY|all',
+                   help=tr('生成/更新被治工程根的 AGENTS.md（入口文件），key 见 config.targets',
+                            'write/refresh AGENTS.md at the root of a governed project '
+                            '(key from config.targets)'))
+    p.add_argument('--dry-run', action='store_true',
+                   help=tr('配合 --agents：只打印，不写文件',
+                            'with --agents: print only, write nothing'))
+    p.add_argument('--force', action='store_true',
+                   help=tr('配合 --agents：覆盖已存在但不是治理器生成的 AGENTS.md',
+                            'with --agents: overwrite an AGENTS.md that the governor '
+                            'did not generate'))
+    p.set_defaults(func=cmd_brief)
+
+    p = sub.add_parser('adopt', help=tr('工程导入：勘查一个目录，登记进 config.targets',
+                                        'adopt a project: survey a directory and '
+                                        'register it in config.targets'))
+    p.add_argument('path', nargs='?', help=tr('要导入的目录（不给就列已登记的）',
+                                              'directory to adopt (omit to list what '
+                                              'is registered)'))
+    p.add_argument('--apply', action='store_true',
+                   help=tr('真写进 config.json（不给只出草案）',
+                           'actually write into config.json (default: draft only)'))
+    p.add_argument('--with-redline', action='store_true',
+                   help=tr('同时写凭据文件的红线草案（要 init 之后才拦）',
+                           'also write a red-line draft for credential files '
+                           '(only bites after init)'))
+    p.add_argument('--key', help=tr('工程标识，默认取目录名',
+                                    'project key, default: directory name'))
+    p.add_argument('--label', '-l', help=tr('显示名，默认取目录名',
+                                            'display name, default: directory name'))
+    p.add_argument('--json', action='store_true')
+    p.set_defaults(func=cmd_adopt)
+
+    p = sub.add_parser('bloat', help=tr('膨胀治理规则：看、改（S2 那张表的真源）',
+                                        'bloat rules: look, change (the source S2 '
+                                        'judges by)'))
+    p.add_argument('--set', action='append',
+                   help=tr('改一条：名字=值（可多次）；值写 none 表示不限',
+                           'change one: name=value (repeatable); none means no limit'))
+    p.add_argument('--by', help=tr('谁改的（写进流水）', 'who changed it (logged)'))
+    p.add_argument('--json', action='store_true')
+    p.set_defaults(func=cmd_bloat)
+
+    p = sub.add_parser('map', help=tr('系统地图：谁引用谁（依赖图，只报不拦）',
+                                      'system map: who imports whom (a dependency '
+                                      'graph; reports only, never blocks)'))
+    sub_map = p.add_subparsers(dest='what')
+    q = sub_map.add_parser('build', help=tr('扫一遍落盘到 state/map-<target>.json',
+                                            'scan once and write state/map-<target>.json'))
+    q.add_argument('--target', help=tr('只扫这个工程（config.targets 的 key）',
+                                       'scan this project only (a key in config.targets)'))
+    q.add_argument('-p', '--path', help=tr('直接扫这个目录（没有 config 也能用）',
+                                           'scan this directory directly (works without config)'))
+    q = sub_map.add_parser('show', help=tr('人读概览：枢纽、副本、分裂、歧义',
+                                           'human summary: hubs, copies, diverged, ambiguous'))
+    q.add_argument('--target', help=tr('读哪个工程的地图', 'which project map to read'))
+    q.add_argument('--top', type=int, default=12, help=tr('每节最多几条，默认 12', 'rows per section, default 12'))
+    q.add_argument('--tree', action='store_true',
+                   help=tr('改看结构图：分成哪几块、谁压在谁身上',
+                           'show the structure instead: which blocks, stacked how'))
+    q = sub_map.add_parser('query', help=tr('查一个文件的影响面',
+                                            'the blast radius of one file'))
+    q.add_argument('path', nargs='*', help=tr('文件路径（相对或绝对都行）', 'file path (relative or absolute)'))
+    q.add_argument('--target', help=tr('读哪个工程的地图', 'which project map to read'))
+    q = sub_map.add_parser('copies', help=tr('副本清单：同源、打包、分裂、异物、双处维护',
+                                             'copy inventory: identical, packaging, '
+                                             'diverged, namesake, twins'))
+    q.add_argument('--target', help=tr('读哪个工程的地图', 'which project map to read'))
+    q = sub_map.add_parser('hubs', help=tr('入度最高的一批', 'the most-referenced files'))
+    q.add_argument('--target', help=tr('读哪个工程的地图', 'which project map to read'))
+    q.add_argument('--top', type=int, default=15, help=tr('多少条，默认 15', 'how many, default 15'))
+    p.set_defaults(func=cmd_map, what='show', top=12)
 
     p = sub.add_parser('panel', help=tr('起桌面面板（要 PySide6）',
                                         'open the desktop panel (needs PySide6)'))

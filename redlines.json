@@ -17,7 +17,8 @@
       "symptoms/common.py",
       "lib/symptoms.py"
      ],
-     "why": "改这里等于改尺子。分数变了以后，没人分得清是代码变好了还是标准变松了——这类改动必须先登记，改完要能说清「哪条线为什么动」。"
+     "why": "改这里等于改尺子。分数变了以后，没人分得清是代码变好了还是标准变松了——这类改动必须先登记，改完要能说清「哪条线为什么动」。",
+     "why_en": "Editing this is editing the ruler. Once the score moves, nobody can tell whether the code got better or the standard got looser — such a change must be claimed first, and afterwards you must be able to say which line moved and why."
     },
     {
      "id": "core-criteria",
@@ -28,7 +29,8 @@
       "criteria.json",
       "redlines.json"
      ],
-     "why": "判据是数据不是代码，改它不用改代码，所以最容易被悄悄改。"
+     "why": "判据是数据不是代码，改它不用改代码，所以最容易被悄悄改。",
+     "why_en": "The criteria are data, not code: changing them needs no code change, which makes them the easiest thing to change quietly."
     },
     {
      "id": "core-base",
@@ -39,7 +41,8 @@
       "lib/common.py",
       "lib/tickets.py"
      ],
-     "why": "common 是所有模块的地基（路径、读写、状态目录），tickets 是工单状态机。这两个改坏了，其它地方不会报错，只会算错。"
+     "why": "common 是所有模块的地基（路径、读写、状态目录），tickets 是工单状态机。这两个改坏了，其它地方不会报错，只会算错。",
+     "why_en": "common is the foundation of every module (paths, IO, state dir); tickets is the state machine. Break either and nothing else raises — it just computes wrong."
     },
     {
      "id": "core-i18n",
@@ -49,7 +52,8 @@
      "paths": [
       "lib/i18n.py"
      ],
-     "why": "所有面向人的输出都从 tr() 过一遍。改这里等于同时改几十条消息的语言与回退行为，而改错了不会报错——只会让某几句话在英文模式里悄悄变回中文，谁也不会逐条去看。"
+     "why": "所有面向人的输出都从 tr() 过一遍。改这里等于同时改几十条消息的语言与回退行为，而改错了不会报错——只会让某几句话在英文模式里悄悄变回中文，谁也不会逐条去看。",
+     "why_en": "Every human-facing message goes through tr(). Editing this changes the language and fallback behaviour of dozens of messages at once, and getting it wrong raises nothing — it just leaves a few sentences behind."
     }
    ],
    "pair": []

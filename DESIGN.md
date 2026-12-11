@@ -168,6 +168,59 @@ say is "here's a 300-line function". Whether and how to split it is a design dec
 
 So its output is always "here is what was detected", and then it stops and waits.
 
+## The brief never blocks, the map never guesses
+
+`check` looks at what the code became. The brief and the map look at the thirty
+seconds before an edit. Three decisions inside them are non-obvious enough to write
+down, because each one has an obvious alternative that is worse.
+
+**1. The brief does not judge.** It could: it already knows the levels and the
+rules. But a brief that judged would be a ninth officer — one nobody asked for, with
+no baseline and no state machine, deciding on the spot. So it only explains:
+"absolute" means stop because a human wrote it that way, not because the brief
+decided. Blocking stays in `gate`, where there is a signature, an open ticket and a
+claim behind it.
+
+**2. The map records what it cannot resolve instead of guessing.** A path assembled
+at runtime from `sys.path.insert` goes to `unresolved`. A fuzzy match would make the
+graph look complete; it would also be wrong in a way nobody checks, because a filled
+graph looks finished. An empty slot gets investigated; a wrong edge does not.
+
+**3. Ambiguous edges do not count toward in-degree.** When one `import foo` matches
+nine same-name files, recording nine in-edges turns "1 file imports it" into "9 files
+import it" — a number that reads as precise and is fabricated. The edges are kept and
+marked, so the *existence* of the problem is visible without its magnitude being
+invented. The same reasoning is why copies are decided by content hash rather than by
+name: a shared name is a lead, not a conclusion.
+
+**4. Four kinds of copy, not two.** "Duplicate" and "not duplicate" would put a
+release-shaped copy (a packaging directory holding the same logic with paths inlined)
+in the same bucket as a file that was edited apart from its twin. The first is normal,
+the second is the accident this tool exists to catch. Mixing them buries the one you
+need to look at.
+
+These four are also why the brief and the map are separate commands rather than two
+more lines of `check`: `check` answers "how is this repo", which must stay
+reproducible and cheap. The brief and the map answer "what happens if I touch this
+line right now", which needs a snapshot that goes stale — and says so when it does.
+
+## What is deliberately absent
+
+Three capabilities exist in the private node this was extracted from and do not ship
+here, for the same reason: each would make the tool claim authority it has not been
+given.
+
+- **A disk cleaner.** Deleting files needs a recycle bin, a whitelist and a human in
+  the loop; it belongs to the operating system layer. A tool whose whole promise is
+  "it only reports" should not also hold a delete button — the day it guesses wrong,
+  every other verdict it ever gave becomes suspect.
+- **A business review.** "Revenue effect / operational efficiency / architecture" is
+  the right frame *for that node*, wired to that node's data. The generalisable part
+  is `tune`: it assembles the evidence and hands the judgment to a person.
+- **A third UI.** `check --html` covers "send it to someone", `panel` covers "look at
+  it daily". A single-file web panel would be a third place for the same numbers to
+  drift apart, and drift is the thing this tool measures.
+
 ## 6. Why tuning goes to a model, and only for judgment
 
 The first five lines can be written as code: duplication is computable, line counts
@@ -256,7 +309,7 @@ One line per code file. Read this table before changing code; it saves re-derivi
 
 | File | What it does |
 |---|---|
-| `gov.py` | CLI entry. Nine subcommands: init / status / claim / case / ticket / backlog / gate / check / tune |
+| `gov.py` | CLI entry. Nineteen subcommands (plus the optional `panel`): init / status / claim / case / ticket / backlog / gate / check / tune / map / brief / redline / criteria / run / report / hourly / align / bloat / adopt. Everything below the entry point lives in `lib/`; `gov.py` stays under the bloat limit it enforces on others |
 | `lib/common.py` | Foundation: path resolution, JSON IO, state directory, hashing, time. Everything imports from here; when it breaks, nothing errors — it just computes wrong |
 | `lib/tickets.py` | Ticket state machine: intake, five states, four close gates (claim non-empty / regression passed / command not a placeholder / write-back chosen) |
 | `lib/gate.py` | In-flight gate. `gate --action edit|send` returns 0 allow / 1 refuse; shares one index with the red-line list |
@@ -266,6 +319,21 @@ One line per code file. Read this table before changing code; it saves re-derivi
 | `lib/i18n.py` | Output language. `tr(zh, en)` dual-argument plus `--lang` / `GOV_LANG`. No key table, on purpose (section 7) |
 | `lib/labels.py` | Display names for states, stuck-on codes, kinds, origins and officers — two languages per row, so adding a key cannot leave a half-filled table |
 | `lib/tune_plan.py` | Tuning session. `brief` assembles the work order (goals / state / gaps / trend / rejection memory / boundaries / delivery format); `apply` validates the model's decisions and files tickets |
+
+### Before the edit: the brief, the map, the signatures
+
+| File | What it does |
+|---|---|
+| `lib/map.py` | Dependency graph: AST imports + `.py` literals in strings, resolution strength (exact / suffix / stem / none), copy detection by normalised hash, four kinds of copy. Reports only — never blocks |
+| `lib/mapview.py` | The same graph reduced to blocks, layers and coordinates. Pure functions, no Qt: it can be tested, and changing a widget cannot change the layout |
+| `lib/brief.py` | Before-you-touch-it brief: what this path hits, which standing rules apply and why, what moves with it. Also writes the managed block of a project's `AGENTS.md` |
+| `lib/rsign.py` | Signature state for `criteria.json` and `redlines.json`. The digest covers the content fields only, so adding a ledger row does not invalidate a signature. Code never signs for a human |
+| `lib/align.py` | Document anchors: line numbers follow the sentence. hit / moved / fuzzy / lost, and `lost` is never guessed |
+| `lib/mdanchor.py` | One sentence: fold (full-width, dashes, whitespace), fingerprint, locate. The basis of `align` and of anything else that has to keep pointing at a line |
+| `lib/adopt.py` | Survey a directory before governing it: size, entries, tests, credential-named files (names only, contents never read), overlap with an existing root |
+| `lib/bloat.py` | Bloat rules: read, change, log to `state/config_log.jsonl`. Separate from the criteria table because a size limit is a knob, not a rule |
+| `officers/redline.py` | Red-line officer: baseline vs. now, deny entries and paired entries, two levels carried through without merging |
+| `officers/guard.py` | Gate officer: recently changed files with no claim. The only officer that speaks before the change lands |
 
 ### The six lines
 

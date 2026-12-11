@@ -283,6 +283,67 @@ python gov.py ticket block T-0007 --as ready   # 点头，这单才算接下
 
 它自己把这些报出来了，没有藏——一个报不出自己缺点的检查器，报别人的缺点也不可信。
 
+## 动手前：简报与地图
+
+`check` 回头看——代码变成了什么样。下面两条**往前看**，看的是动手前那三十秒。
+它们存在的原因是：这套工具要抓的从来不是「烂代码」，是**动手那一刻信息不在眼前**。
+
+### `brief` —— 这条路径撞了什么
+
+```bash
+python gov.py brief src/core.py
+```
+
+只回答三个问题：撞了哪几条红线（绝对／提示两级）、哪几条总则适用**且为什么**、
+改完会连累谁。它从不拦截——拦截是 `gate` 的事。会自己判的简报等于凭空多出第九个官。
+
+三条硬约束：
+
+1. **内容全部从 `criteria.json` 与 `redlines.json` 生成。** 规范有第二份手抄本，
+   两份迟早说法不同。
+2. **只列命中的。** 每次把总则全铺一遍，是很有礼貌地说「什么都没说」。
+3. **图旧了先说，再给数字。** 过期的影响面比没有更坏——它看着精确。
+
+`brief --agents <工程>` 顺手写那个工程根上的 `AGENTS.md` 受管区块：只替换
+`<!-- 治理器:begin -->` 与 `<!-- 治理器:end -->` 之间的内容，外面几十 KB 手写入口一字不动。
+
+### `map` —— 谁引用谁
+
+```bash
+python gov.py map build -p .        # 扫一次，落 state/map-<target>.json
+python gov.py map show              # 枢纽、副本、分裂、歧义python gov.py map show --tree       # 结构图：分成哪几块，谁压在谁身上
+python gov.py map query lib/core.py # 谁引用我、我引用谁、有没有同源副本
+```
+
+红线是**名单**：人写的，写一条算一条，必然漏。依赖图是**关系**：扫一遍就是全部。
+在一个真仓库上，一条判据散在五份代码里，名单上原来一条都没有。
+
+它有三件事不肯猜：
+
+- **只算能算的。** AST 扫 import，外加字符串里的 `.py` 字面量。靠 `sys.path.insert`
+  运行时拼出来的路径记进 `unresolved`——猜错比留空更坏，留空人还会去查。
+- **副本用内容哈希定，不用名字猜。** 归一化（CRLF→LF、去尾空白）后 sha256 全等
+  才算「逐字节同源」；名字相同只是「同 stem 多份」，那是线索不是结论。
+- **歧义要显形。** 一个 import 名对应多个文件时，全部记下并标 `ambiguous`，
+  且这些边**不计入入度**。计进去，「1 个文件引用它」就变成「9 个文件引用它」——
+  一个看着很精确的假影响面。
+
+地图还分出四种长得像、其实完全不同的副本：
+
+| 形态 | 它是什么 | 该怎么办 |
+|---|---|---|
+| 逐字节同源 | 同一棵树里两处各一份 | 改一份就得改全组 |
+| 打包副本 | 同一份逻辑的发布形态（`engines/` 与源树） | 差异是设计，发版时同步 |
+| 真源 + 转发壳 | 已经改造成壳了 | 已收口，只改真源 |
+| 已分裂 | 人以为是同一份，其实各改各的 | 最危险的一种，现在就得决定 |
+
+最后一种是这个功能存在的理由：逐字节相同的副本还能靠哈希查出来，
+**曾经相同**的那些查不出来。有人改了其中一份，其余几份还是老逻辑，
+而任何地方都不会报错。
+
+打包目录不叫 `engines/` 就在 `config.json` 的 `map.mirror_dirs` 里改。
+没有任何配置文件时，`map build -p <目录>` 对任意目录也能用。
+
 ## 红线那一栏为什么经常是空的
 
 你可能会看到 S6 得 25 分，或者显示「—」。这不是没做完：
@@ -310,12 +371,24 @@ python gov.py ticket block T-0007 --as ready   # 点头，这单才算接下
   由人读。
 - **拦不住你无视它。** 没有东西能阻止你删掉 `state/check_history.jsonl` 从头开始。
   它记录，不执法。
+- **不删你的文件。** 磁盘清理属于操作系统，不属于治理层；一个承诺「只报不动」的工具
+  更不该带这个能力。这里唯一会「删」的是 `ticket delete`，它把工单挪进回收文件，
+  永远不碰你的文件。
+- **不做业务复盘。** 「赚不赚钱 / 用户满不满意」是生意的判据，不是代码的指标。
+  它被拆出来的那个私有母体里有一套「收益／效率／架构」三轴复盘，那是绑在那台机器的
+  数据上的，不随本仓库发布。能通用的部分在 `tune`：它出任务书，由人读答案。
+- **不提供第二套界面。** `check --html` 给不在这个仓库里的人一份能直接发的报告，
+  `panel` 是日用的桌面面板。再做一个单文件网页面板，等于让同一批数字有三个地方
+  各自漂移。
 
 ## 想长期用：接一个工程进来
 
 三十秒那条路是「查一次就走」。想让它长期盯着，需要把工程导入：
 
 ```bash
+# 0. 先勘查，再登记（默认只出草案，--apply 才写进 config）
+python gov.py adopt /path/to/project
+python gov.py adopt /path/to/project --apply --with-redline
 # 1. 编辑 redlines.json：写清哪些文件不能动、为什么不能动
 # 2. 封基线：把受保护文件此刻的指纹记下来
 python gov.py init
@@ -374,10 +447,20 @@ python tools/make_shortcut.py --where start   # 开始菜单
 ## 目录
 
 ```
-gov.py              命令行入口，十个子命令都在这里
+gov.py              命令行入口；子命令都挂在这里，实现分散在 lib/
 panel.py            桌面面板：三页、只读（可选，要 PySide6）
 panel_base.py       共用控件工厂，七页/三页长得像同一个软件就靠它
 lib/                底座：路径与读写、凭据扫描、工单状态机、事中门、体检聚合
+lib/map.py          依赖图：AST import + .py 字面量，副本靠内容哈希定
+lib/mapview.py      同一张图缩成块、层、坐标（纯函数，不碰界面）
+lib/brief.py        动手前简报；顺带生成 AGENTS.md 的受管区块
+lib/rsign.py        判据表与红线清单的签名状态（摘要、不代签）
+lib/align.py        文档锚点：让行号跟着句子走
+lib/mdanchor.py     一句话的折叠、指纹、定位（hit/moved/fuzzy/lost）
+lib/adopt.py        登记前先勘查一个目录
+lib/bloat.py        膨胀规则：看、改、记流水
+officers/redline.py 红线官：基线 vs 现在，禁止型与配对型
+officers/guard.py   守门官：最近改过、但没登记的文件
 symptoms/           六条症状线，一条一个文件，互不依赖
 officers/align/     源码解析器（S1 复用：import 图、克隆检测、同名不同义）
 tools/demo.py       生成上面那个故意写烂的示例工程；写进 tmp/，不进版本库
@@ -408,6 +491,22 @@ python gov.py ticket list                # 工单池
 python gov.py gate --action edit -p 路径  # 事中门：这个文件能不能动
 python gov.py gate --action send -p 文件  # 外发前查凭据，命中即拒
 python gov.py panel                      # 桌面面板（要 pyside6）
+
+# 两条 AI 真正常用的（见下面「动手前」一节）
+python gov.py brief <路径>               # 这条路径撞了什么、会连累谁
+python gov.py map build -p <目录>        # 谁引用谁，建一次图
+python gov.py map query <路径>           # 一个文件的影响面：谁引用它、有没有副本
+
+# 跨时间比对，以及让它别自我放水
+python gov.py run                        # 跑官员（默认预演）
+python gov.py run --live                 # 真落盘，顺手刷日报
+python gov.py report                     # 把各官结论合并进 reports/
+python gov.py hourly                     # 每小时那一趟：只看红线与登记
+python gov.py redline sign --by <名字>   # 给红线清单签字（人的动作）
+python gov.py criteria sign --by <名字>  # 给判据表签字（元规则的另一半）
+python gov.py align heal --write         # 让文档锚点跟上句子
+python gov.py adopt <目录>               # 登记前先勘查
+
 python -m unittest discover -s tests     # 测试
 ```
 

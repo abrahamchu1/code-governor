@@ -21,7 +21,9 @@ before you start, and compare once after.
 
 | Situation | Command |
 |---|---|
-| About to touch a file, unsure if you may | `python gov.py gate --action edit -p <path>` |
+| About to touch a file — read this **first** | `python gov.py brief <path>` |
+| Unsure whether the file may change at all | `python gov.py gate --action edit -p <path>` |
+| Need to know what else this change drags along | `python gov.py map query <path>` |
 | Taking over an unfamiliar repo, need the lay of the land | `python gov.py check .` |
 | Changed a batch of files, want to know if you broke something | `python gov.py check .` and compare with the pre-change score |
 | Need to change a file inside a red line | `claim` first, then edit — never the other way |
@@ -36,7 +38,8 @@ before you start, and compare once after.
 Add `--lang en` anywhere on the line to get English output. It is not a
 per-command flag — it applies to the whole run, including `--help` and the HTML
 report. Everything a user reads is covered — `check`, `tune`, `status`, `init`,
-`claim`, `case`, `backlog`, `ticket`, `gate` and the tickets `--to-ticket` files.
+`claim`, `case`, `backlog`, `ticket`, `gate`, `map`, `brief`, `redline`, `criteria`,
+`run`, `report`, `hourly`, `align`, `bloat`, `adopt` and the tickets `--to-ticket` files.
 The one exception is `officers/align/source_audit.py`, a separate entry point;
 say so if a user asks, don't claim otherwise. Ticket titles and notes keep the
 language they were written in — they are the user's data, not our strings.
@@ -81,6 +84,31 @@ python gov.py ticket wontfix T-0001 -m "why this cost is acceptable"
 python gov.py backlog                    # which closed tickets never reached the criteria
 
 python gov.py case -t "incident title" -s high -m "symptom/cause/loss" --regress "regression command"
+
+python gov.py brief <path> [...]        # what this path hits: red lines, rules, blast radius
+python gov.py brief --json <path>       # same, as data
+python gov.py brief --agents all        # (re)write the managed AGENTS.md block per project
+python gov.py brief --agents proj --dry-run   # print it, write nothing
+
+python gov.py map build -p <dir>        # build the dependency map (once per project)
+python gov.py map build --target <key>  # build for a registered project (config.targets)
+python gov.py map show                  # hubs, copies, diverged files, ambiguous importspython gov.py map show --tree           # structure: blocks and what sits on what
+python gov.py map query <path>          # blast radius of one file: imported by, twins
+python gov.py map copies                # the copy inventory: identical / packaging / diverged
+python gov.py map hubs --top 20         # most-referenced files
+
+python gov.py run                       # run the officers (dry by default)
+python gov.py run --live                # persist results; refreshes the daily digest
+python gov.py run -o redline,guard      # only these officers
+python gov.py report                    # merge latest verdicts into reports/
+python gov.py hourly                    # the hourly loop: red lines + claims only
+
+python gov.py redline show|sign --by <name>    # signature state of redlines.json
+python gov.py criteria show|sign --by <name>   # signature state of criteria.json
+python gov.py align check|heal|gaps     # document anchors: check, heal (--write), gaps
+python gov.py bloat                     # bloat rules as configured
+python gov.py bloat --set fat_file_lines=1200  # change one (logged to state/)
+python gov.py adopt <dir>               # survey a directory; --apply to register it
 ```
 
 ## How to read `check` output
@@ -118,6 +146,58 @@ separate two things first**: did the code get worse, or did the criteria change?
 Criteria live in `criteria.json` and `symptoms/thresholds.py` — if someone else
 moved a threshold, you will find no corresponding regression in the code. That is
 precisely why this tool exists.
+
+## How to read `brief` output
+
+```
+## Before-you-touch-it brief · 2026-12-11 15:44
+Path: `D:/proj/src/core.py`
+
+### 1 red lines hit (absolute 1 · advisory 0)
+- **[absolute] governor core · scoring** (deny)
+  - why: ...
+  - verdict: stop — a human has to sign it off
+
+### Blast radius (system map · built 2026-12-11 15:32)
+- `src/core.py`  **imported by 12 file(s)** — change them together
+
+### Standing rules in play: 2 (of 7; only the ones that apply)
+```
+
+Three things to take from it, in this order:
+
+1. **absolute vs advisory.** Absolute = stop, record a claim, then edit. Advisory =
+   a hint; the gate does not block and you do not need a claim. They are not two
+   severities of one thing — merging them turns every hint into a stop sign, after
+   which the human stops reading the page.
+2. **"This map is stale".** Read this before the numbers, not after. The in-degrees
+   are as of the build; anything changed since is not in them. Rebuild with
+   `map build` before you quote a number to a human.
+3. **Blast radius is a relation, not a list.** It tells you who breaks; it does not
+   tell you whether you may. Permission is the red line's job.
+
+`brief` never blocks and never decides. If you are looking for a verdict, that is
+`gate`. If you are looking for "what did I break", that is `check`.
+
+## How to read `map query` output
+
+```
+refs   3 files import it
+       it imports 4 files (4 edges)
+copies   byte-identical: a/x.py ＝ b/x.py
+stem     2 other files share the name   <- look at these
+```
+
+- **`imported by N file(s)`** counts source files, not edges. One `import foo`
+  landing on three same-name candidates produces three edges but one importer.
+- **`plus N ambiguous`** means some of those references land on same-name copies and
+  which one wins depends on `sys.path` order, not on the code. That is a defect in
+  the import layout, not noise — mention it, do not silently pick one.
+- **byte-identical copies**: touching one means touching the group. Say so in your
+  summary; a half-updated group is the failure this command exists to catch.
+- **diverged (same name, content split)**: never merge them on your own initiative.
+  Report it. Some of them were decided to be different things (recorded in
+  `state/map-ignore.json`) and the map already marks those as `namesake`.
 
 ## Prohibitions (this part matters more than the commands)
 
@@ -181,6 +261,10 @@ new ──block --as ready──> fixing ──start──> (edit) ──submit 
 python gov.py status
 python gov.py check . --json > /tmp/before.json
 
+# 1b. Ask what this path hits — the answer decides how careful you have to be
+python gov.py brief src/core.py
+#    no map yet? build it once: python gov.py map build -p .
+
 # 2. Ask the gate before touching anything
 python gov.py gate --action edit -p src/core.py
 #   refused → stop, tell the human "this file is inside a red line, it needs
@@ -196,6 +280,21 @@ python gov.py check . --json > /tmp/after.json
 
 # 6. Turn findings into tickets; do not fix them yourself
 python gov.py check . --to-ticket
+```
+
+Do not skip 1b. It is the only step that puts the red lines and the blast radius
+in front of you **before** the edit; every other command tells you about it
+afterwards, when the only remaining choices are "undo" and "explain".
+
+If 1b says an absolute red line, 2 will refuse, and the order is: claim → gate →
+edit. If it says advisory only, 2 passes and no claim is needed — leaving an
+unclaimed trace is recorded, not blocked.
+
+Rebuild the map when you have changed the imports (`.run` at the end will not do
+it for you — the map is a snapshot, not a live view):
+
+```bash
+python gov.py map build -p .      # after import-level changes
 ```
 
 ## Tuning session: when you're called in to judge

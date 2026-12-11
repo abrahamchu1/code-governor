@@ -15,10 +15,17 @@
 ```bash
 python gov.py status                                  # 这仓库现在什么样
 python gov.py check . --json > /tmp/before.json       # 留个底，改完好比
+python gov.py brief <要改的文件>                       # 撞了什么红线、会连累谁
 python gov.py gate --action edit -p <要改的文件>       # 退出码 0 放行 / 1 拒绝
 ```
 
 被拒就停下，告诉人「这个文件在红线内」，**别自己 claim 了继续**。
+
+`brief` 是唯一在你动手**之前**把红线和影响面摆到眼前的命令；其余都是事后才说，
+那时能选的只剩「撤」和「解释」。「绝对」是停，「提示」是知道了——两级不是一个东西的两档。
+
+还没建图？每个工程建一次：`python gov.py map build -p .`
+动过 import 关系之后要重建：地图是快照，不是实时视图。
 
 ## 改之后
 

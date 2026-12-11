@@ -19,8 +19,17 @@ the hardest part.
 ```bash
 python gov.py status                                  # what state is this repo in
 python gov.py check . --json > /tmp/before.json       # a baseline to compare against
+python gov.py brief <file>                            # what this path hits, and what it drags
 python gov.py gate --action edit -p <file>            # exit 0 allows / 1 refuses
 ```
+
+`brief` is the only command that puts the red lines and the blast radius in front of
+you **before** the edit; everything else tells you afterwards, when the only choices
+left are undo and explain. Read "absolute" as stop and "advisory" as a hint — they
+are not two severities of one thing.
+
+No map yet? Build it once per project: `python gov.py map build -p .`
+After changing imports, rebuild it: the map is a snapshot, not a live view.
 
 If refused, stop and tell the human "this file is inside a red line". **Do not
 claim it yourself and carry on.**

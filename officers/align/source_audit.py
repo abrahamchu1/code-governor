@@ -205,8 +205,8 @@ def fingerprint(node):
     """函数体归一化指纹：去掉行号/属性，保留结构；名字另存。
 
     docstring 要剥掉：两个函数只差一行说明，行为完全一致，算同一份实现。
-    2026-11-12 复核实测 squeeze.py::lin_slope 与 trend_cont.py::lin_slope
-    剥掉 docstring 后 AST 全等，旧指纹却判成两份 —— 尺子比它要量的东西还钝。
+    实测两个文件里的同名函数剥掉 docstring 后 AST 全等，旧指纹却判成两份
+    —— 尺子比它要量的东西还钝。
     """
     body = list(node.body)
     if body and isinstance(body[0], ast.Expr) \

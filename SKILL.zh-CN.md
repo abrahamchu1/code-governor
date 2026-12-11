@@ -17,7 +17,9 @@ description: 用治理器给 AI 改过的代码做体检与留痕。当你要改
 
 | 时机 | 命令 |
 |---|---|
-| 要动一个文件，不确定能不能碰 | `python gov.py gate --action edit -p <路径>` |
+| 要动一个文件——**先读这个** | `python gov.py brief <路径>` |
+| 不确定这个文件能不能碰 | `python gov.py gate --action edit -p <路径>` |
+| 想知道这一改会连累谁 | `python gov.py map query <路径>` |
 | 接手一个不熟的仓库，先摸底 | `python gov.py check .` |
 | 改完一批文件，想知道有没有把东西改坏 | `python gov.py check .` 和改之前的分数比 |
 | 要动红线内的文件 | 先 `claim`，再改，别反过来 |
@@ -30,7 +32,8 @@ description: 用治理器给 AI 改过的代码做体检与留痕。当你要改
 
 `--lang en` 写在命令哪一段都认，它作用于整次运行，包括 `--help` 和 HTML 报告。
 用户读到的东西都覆盖了：`check`、`tune`、`status`、`init`、`claim`、`case`、
-`backlog`、`ticket`、`gate`、`--to-ticket` 建出的单正文。唯一例外是
+`backlog`、`ticket`、`gate`、`map`、`brief`、`redline`、`criteria`、`run`、
+`report`、`hourly`、`align`、`bloat`、`adopt`、`--to-ticket` 建出的单正文。唯一例外是
 `officers/align/source_audit.py`（独立入口），用户问起就照实说。工单标题与备注保持
 写入时的语言——那是用户的数据，不是我们的文案。
 
@@ -73,6 +76,30 @@ python gov.py ticket wontfix T-0001 -m "为什么接受这个代价"
 python gov.py backlog                    # 哪些关单回写还没真进判据
 
 python gov.py case -t "事故标题" -s high -m "现象/根因/损失" --regress "回归命令"
+python gov.py brief <路径> [...]        # 这条路径撞了什么：红线、总则、影响面
+python gov.py brief --json <路径>       # 同上，给程序读
+python gov.py brief --agents all        # 按工程重写 AGENTS.md 的受管区块
+python gov.py brief --agents 工程 --dry-run   # 只打印，不写文件
+
+python gov.py map build -p <目录>        # 建依赖图（每个工程建一次）
+python gov.py map build --target <key>   # 给已登记工程建图（config.targets）
+python gov.py map show                   # 枢纽、副本、分裂、歧义引用python gov.py map show --tree            # 结构图：分成哪几块、谁压在谁身上
+python gov.py map query <路径>           # 一个文件的影响面：谁引用它、有没有副本
+python gov.py map copies                 # 副本清单：同源／打包／分裂
+python gov.py map hubs --top 20          # 被引用最多的一批
+
+python gov.py run                        # 跑官员（默认预演）
+python gov.py run --live                 # 真落盘，顺手刷日报
+python gov.py run -o redline,guard       # 只跑这几个官
+python gov.py report                     # 把各官结论合并进 reports/
+python gov.py hourly                     # 每小时那一趟：只看红线与登记
+
+python gov.py redline show|sign --by <名字>    # 红线清单签名状态
+python gov.py criteria show|sign --by <名字>   # 判据表签名状态
+python gov.py align check|heal|gaps     # 文档锚点：核对／自愈（--write）／缺口
+python gov.py bloat                     # 当前膨胀规则
+python gov.py bloat --set fat_file_lines=1200  # 改一条（记进 state/ 流水）
+python gov.py adopt <目录>              # 勘查一个目录；--apply 才登记
 ```
 
 ## 怎么读 check 的输出
@@ -101,6 +128,52 @@ python gov.py case -t "事故标题" -s high -m "现象/根因/损失" --regress
 3. **`evidence` 是坐标。** 形如 `file.py:12`，改之前先去看那一行，别按 summary 猜。
 
 `prev` 字段是上一次同根的分数。**分数掉了先分清两件事**：代码变差了，还是判据变了？判据在 `criteria.json` 和 `symptoms/thresholds.py` 里——如果是别人改了阈值，你会在代码里找不到任何对应的退化。这正是这个工具存在的理由。
+
+## 怎么读 brief 的输出
+
+```
+## 动手前简报 · 2026-12-11 15:44
+路径：`D:/proj/src/core.py`
+
+### 命中红线 1 条（绝对 1 · 提示 0）
+- **【绝对】治理器核心 · 打分聚合**（禁止型）
+  - 为什么：……
+  - 判定：改动即停，须人签放行
+
+### 影响面（系统地图 · 建于 2026-12-11 15:32）
+- `src/core.py`　**12 个文件引用它**，改它要一起看
+
+### 适用总则 2 条（共 7 条，只列命中的）
+```
+
+按这个顺序读，别反过来：
+
+1. **绝对还是提示。** 绝对＝停、登记、再改。提示＝知道了，门不拦，不用登记。
+   这不是一个东西的两档，是两个东西——合并之后每个提示都成了停车标志，
+   人就开始整页跳过。
+2. **「这张图已过期」。** 先读它，再读数字。入度是建图那一刻的账，之后的改动不在里面。
+   要跟人报数字，先 `map build` 重建。
+3. **影响面是关系，不是名单。** 它告诉你「改了谁跟着坏」，不告诉你「准不准改」。
+   准不准是红线的事。
+
+`brief` 从不拦截、从不判定。要判决找 `gate`；要知道「我改坏了什么」找 `check`。
+
+## 怎么读 map query 的输出
+
+```
+引用   3 个文件引用它
+       它引用 4 个文件（4 条边）
+同源   逐字节相同：a/x.py ＝ b/x.py
+同名   另有 2 份同名文件      <- 看这段
+```
+
+- **「N 个文件引用它」数的是源文件，不是边。** 一条 `import foo` 落在 3 个同名候选上
+  会产出 3 条边，但引用它的是一个文件。
+- **「另 N 条歧义」**：那些引用落在同名多份上，落点由 `sys.path` 顺序定，不由代码定。
+  这是 import 布局的缺陷，不是噪声——报出来，别自己挑一个。
+- **逐字节同源**：改一份就得改全组。总结里要说清；只改一半正是这条命令要抓的那种事故。
+- **已分裂（同名不同内容）**：不要自作主张合并。报出来。其中一部分已经被定性为
+  「同名异物」（记在 `state/map-ignore.json`），地图会显示成 `namesake`。
 
 ## 禁止清单（这部分比命令重要）
 
@@ -139,6 +212,10 @@ new ──block --as ready──> fixing ──start──> (改) ──submit -
 python gov.py status
 python gov.py check . --json > /tmp/before.json
 
+# 1b. 问一句这条路径撞了什么——这一步决定你后面要多小心
+python gov.py brief src/core.py
+#    还没建图？先建一次：python gov.py map build -p .
+
 # 2. 要动的文件，先问门
 python gov.py gate --action edit -p src/core.py
 #   拒绝 → 停下，告诉人「这个文件在红线内，需要先登记」，别自己 claim 了继续
@@ -153,6 +230,18 @@ python gov.py check . --json > /tmp/after.json
 
 # 6. 发现的问题落单，不要自己修
 python gov.py check . --to-ticket
+```
+
+1b 不许省。它是唯一在你动手**之前**把红线和影响面摆在你眼前的命令；
+其余每一条都是事后才告诉你，那时能选的只剩「撤」和「解释」。
+
+1b 报绝对红线 → 2 会拒绝，顺序是 claim → gate → 改。
+1b 只报提示级 → 2 放行，不用 claim；没登记的痕迹会被记下，但不拦。
+
+动过 import 关系之后要重建图（末尾跑 `run` 不会替你重建——地图是快照，不是实时视图）：
+
+```bash
+python gov.py map build -p .
 ```
 
 ## 调优会话：被叫来做判断时怎么办
