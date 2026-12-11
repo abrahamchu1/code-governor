@@ -544,6 +544,8 @@ AGENTS.md           same, short version, auto-loaded by coding agents
 criteria.json       criteria table (data, not code)
 redlines.json       red-line list (data, not code)
 config.example.json config template: copy to config.json and edit
+catalog.example.json roster template: which docs are supposed to carry anchors
+scope.example.json  scan scope and variable table template
 DESIGN.md           why it's built this way — trade-offs, not usage
 CONTRIBUTING.md     setup, gates, conventions, and what is out of scope
 SECURITY.md         what this does with your code, and what counts as a security bug

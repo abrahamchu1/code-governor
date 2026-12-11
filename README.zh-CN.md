@@ -471,6 +471,8 @@ AGENTS.md           同上，自动加载的短版入口（中文副本 AGENTS.z
 criteria.json       判据表（数据，不是代码）
 redlines.json       红线清单（数据，不是代码）
 config.example.json 配置模板：抄成 config.json 再改
+catalog.example.json 名册模板：哪几份文档该挂断言
+scope.example.json   扫描范围与变量表模板
 DESIGN.md           为什么这么设计——讲取舍不讲用法（中文副本 DESIGN.zh-CN.md）
 CONTRIBUTING.md     怎么参与：环境、三道闸、代码约定、以及什么明确不做
 SECURITY.md         它拿你的代码做什么，以及什么算安全漏洞
