@@ -201,6 +201,7 @@ def gaps(doc, variables=None, areas=None):
             p = Path(_expand(inc, variables))
             cands = ([p] if p.is_file()
                      else (sorted(p.rglob("*.md")) if p.is_dir() else []))
+            base = p if p.is_dir() else p.parent
             for md in cands:
                 sp = md.as_posix()
                 if not sp.lower().endswith(".md"):
@@ -209,7 +210,13 @@ def gaps(doc, variables=None, areas=None):
                 if sp in anchored:
                     den["anchored"] += 1
                     continue
-                low = sp.lower()
+                # 跳过目录只看**被扫目录以内**的路径。若拿绝对路径去比，
+                # 工程本身住在 /tmp 下（CI、临时克隆）就会被整片跳过，
+                # 分母变成 0 而报告一句「没有欠账」——那是把临时目录当成了垃圾。
+                try:
+                    low = '/' + md.relative_to(base).as_posix().lower()
+                except ValueError:
+                    low = sp.lower()
                 if any(d in low for d in _SKIP_PARTS):
                     den["skip_dir"] += 1
                     continue
