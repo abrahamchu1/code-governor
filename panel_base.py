@@ -18,23 +18,15 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QHeaderView
                                QLabel, QPushButton, QTableWidget, QTableWidgetItem,
                                QTextBrowser)
 
-ORDER = list(C.OFFICER_ORDER)
 
 COLOR = {'OK': '#3B6D11', 'WARN': '#BA7517', 'FAIL': '#A32D2D',
          'SKIP': '#8A887F', '—': '#8A887F',
          'ALIGNED': '#3B6D11', 'DRIFT': '#A32D2D', 'DRIFT_FIXED': '#BA7517',
          'SUPERSEDED': '#8A887F'}
-BG = {'OK': '#EAF3DE', 'WARN': '#FAEEDA', 'FAIL': '#FCEBEB', 'SKIP': '#F1EFE8',
-      '—': '#F1EFE8'}
 # 卡片在「有事」时的底色也微染：只靠右上角一个 11px 的字，扫视根本抓不到。
-CARD_BG = {'OK': '#FFFFFF', 'WARN': '#FFFDF6', 'FAIL': '#FFF9F9',
-           'SKIP': '#FFFFFF', '—': '#FFFFFF'}
 
-INK = '#2C2C2A'
 MUTE = '#5F5E5A'
 FAINT = '#8A887F'
-LINE = '#E4E1D7'
-CARD = '#FFFFFF'
 
 TABLE_CSS = (
     'QTableWidget{background:#fff;border:1px solid #E4E1D7;border-radius:9px;outline:0;'
@@ -73,15 +65,6 @@ def _table(cols, widths, stretch=-1):
     return t
 
 
-def _combo():
-    """项目下拉。Qt 不继承主题色，深色字必须显式给，否则白底白字。"""
-    c = QComboBox()
-    c.setMinimumWidth(150)
-    c.setStyleSheet('QComboBox{background:#fff;color:#2C2C2A;border:1px solid #D8D5CC;'
-                    'border-radius:6px;padding:3px 8px;font-size:12px;}'
-                    'QComboBox QAbstractItemView{background:#fff;color:#2C2C2A;'
-                    'selection-background-color:#EFEDE5;selection-color:#2C2C2A;}')
-    return c
 
 
 def _browser():
@@ -145,22 +128,5 @@ def _vline():
     return ln
 
 
-def _card_css(level='SKIP'):
-    """首页卡片：白底、细边、左侧一条 3px 状态色。
-
-    六张卡片横着摆，右下角的状态字要定眼看；左边一条色带用余光就能
-    分出「有事 / 有提醒 / 正常 / 没跑」，这是这张页面最该被一眼读到的东西。
-    「有事」的卡片连底色也微染，否则红字落在纯白上还是不够扎。
-    """
-    return ('QFrame{background:%s;border:1px solid %s;'
-            'border-left:3px solid %s;border-radius:9px;}'
-            % (CARD_BG.get(level, '#FFFFFF'), LINE,
-               COLOR.get(level, '#C9C6BE')))
 
 
-def _pill_css(level='SKIP'):
-    """状态小胶囊：浅底＋深字。同色系的 BG/COLOR 两张表配出来的对比度刚好，
-    不用另调一套颜色——多一套就该有人问「这个绿和那个绿有什么区别」了。"""
-    return ('border:0;background:%s;color:%s;border-radius:9px;'
-            'padding:1px 8px;font-size:11px;font-weight:600;'
-            % (BG.get(level, '#F1EFE8'), COLOR.get(level, '#6B6960')))

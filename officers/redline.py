@@ -60,51 +60,8 @@ def _expand_item(root, item):
     return out
 
 
-def _snapshot_group(group):
-    """返回 (files{abs:sha}, missing[]) 。files 是这一组红线的全部文件。"""
-    root = group.get('root') or C.REDLINES_PATH.parent.as_posix()
-    files, missing = {}, []
-    for item in group.get('deny') or []:
-        got = _expand_item(root, item)
-        files.update(got)
-        if not got:
-            missing += [p for p in item.get('paths') or []]
-    for pair in group.get('pair') or []:
-        for m in pair.get('members') or []:
-            fp = Path(m)
-            if fp.is_file():
-                files[fp.as_posix()] = C.sha256_file(fp)
-            else:
-                missing.append(fp.as_posix())
-    return files, missing
 
 
-def build_baseline(ctx, keys=None):
-    """落基线。gov.py init 调它。返回基线字典。
-
-    keys 指定时只封这几组——导入新工程时只该封它自己，整份重封等于把
-    其他工程此刻的样子当成基线，顺手洗掉它们的漂移。
-    """
-    base = {'sealed_at': C.now_iso(), 'deny': {}, 'pair': {}, 'files': {}}
-    groups = (ctx.redlines or {}).get('groups') or {}
-    if keys:
-        groups = {k: v for k, v in groups.items() if k in keys}
-    for gkey, group in groups.items():
-        root = group.get('root') or C.REDLINES_PATH.parent.as_posix()
-        for item in group.get('deny') or []:
-            hashes = _expand_item(root, item)
-            base['deny'][f'{gkey}/{item["id"]}'] = C.digest(hashes)
-            base['files'].update(hashes)
-        for pair in group.get('pair') or []:
-            sig = []
-            for m in pair.get('members') or []:
-                fp = Path(m)
-                sha = C.sha256_file(fp) if fp.is_file() else 'MISSING'
-                sig.append(sha)
-                if fp.is_file():
-                    base['files'][fp.as_posix()] = sha
-            base['pair'][f'{gkey}/{pair["id"]}'] = sig
-    return base
 
 
 def check(ctx):

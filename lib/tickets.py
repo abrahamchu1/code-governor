@@ -85,7 +85,6 @@ DONE_STATES = ('closed', 'wontfix')
 BLOCKS = ('ready', 'review', 'external', 'rule', 'record')
 KINDS = ('bug', 'tune')
 TUNE_HINTS = ('product-', 'bloat', 'cleanup-', 'mutation-off', 'goal-gap')
-_SEVERITY_ORDER = {'high': 0, 'mid': 1, 'low': 2}
 _SRC_OFFICER = {'alignwatch': 'align', 'gate': 'guard', 'security': 'security',
                 'redline': 'redline', 'tester': 'tester', 'review': 'review',
                 'cleaner': 'cleaner', 'align': 'align', 'product': 'product'}
@@ -139,13 +138,8 @@ def infer_project(refs, cfg=None):
     return best
 
 
-def project_of(t, cfg=None):
-    """这条工单属于哪个工程。新单有 project 字段，老单按 refs 现推。"""
-    return (t or {}).get('project') or infer_project((t or {}).get('refs') or [], cfg)
 
 
-def by_project(d, key, cfg=None):
-    return [t for t in (d.get('tickets') or []) if project_of(t, cfg) == key]
 
 
 def origin_of(t):
@@ -201,8 +195,6 @@ def origin_label(t):
     return s + (' (inferred from an old ticket)' if o.get('backfilled') else '')
 
 
-def origin_kind(t):
-    return (origin_of(t) or {}).get('kind') or 'manual'
 
 
 def log_rule_back(t, rule, entry, reason, by):
@@ -688,10 +680,6 @@ def age_days(t):
     return (datetime.now() - opened).total_seconds() / 86400
 
 
-def age_str(t):
-    """页面上的龄期。取不到就写「—」——`None 天` 会被人当成一个真的天数。"""
-    n = age_days(t)
-    return '—' if n is None else f'{n:.0f}'
 
 
 def block_of(t):

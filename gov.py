@@ -72,9 +72,6 @@ def _pad(s, n):
     return s + ' ' * max(0, n - _dw(s))
 
 
-def _clip(s, n):
-    s = str(s).replace('\n', ' ')
-    return s if _dw(s) <= n else s[: max(1, n // 2 - 1)] + '…'
 
 
 # ---------------------------------------------------------------- 子命令

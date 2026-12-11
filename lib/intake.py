@@ -40,8 +40,6 @@ from lib.i18n import is_en, tr  # noqa: E402
 # 路径一律走函数，不存成模块常量。常量在 import 那一刻就把真实路径钉死了，
 # 测试里改 C.STATE_DIR 改不动它——2026-12-02 的实证是三次实测全部写进真实
 # state/candidates_memory.json，78 条历史驳回被覆盖，回滚才救回来。
-def pool_path():
-    return C.STATE_DIR / 'intake.json'          # 候选池遗物，只读来归档，不再写
 
 
 def memory_path():
@@ -51,13 +49,10 @@ def memory_path():
 def inbox_path():
     return C.STATE_DIR / 'dialog_inbox.jsonl'
 
-VERDICTS = ('pass', 'weak', 'stale', 'dup', 'handled')
 VERDICT_ZH = {  # i18n: ok —— 双列同表，取哪格由 verdict_label 决定
     'pass': ('通过', 'passed'), 'weak': ('存疑', 'in doubt'),
     'stale': ('已失效', 'stale'), 'dup': ('已有同题单', 'already ticketed'),
     'handled': ('同题已处置', 'already handled')}
-VERDICT_COLOR = {'pass': '#3B6D11', 'weak': '#8A6D1F', 'stale': '#A32D2D',
-                 'dup': '#5F5E5A', 'handled': '#5F5E5A'}
 ORIGIN_ZH = {'patrol': ('巡检', 'patrol'), 'dialog': ('对话', 'dialog'),
              'manual': ('手记', 'note')}   # i18n: ok —— 双列同表
 
@@ -263,10 +258,6 @@ def _as_cand(t):
             'title': t.get('title')}
 
 
-def fp_of_ticket(t):
-    """工单上记的指纹。老单没写返回空 tuple——判重会退回标题/引用口径。"""
-    fp = ((t.get('origin') or {}).get('fp') or [])
-    return tuple(fp) if len(fp) in (2, 4) else ()
 
 
 

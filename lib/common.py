@@ -100,8 +100,6 @@ def today_str():
 
 # ---------------------------------------------------------------- 指纹
 
-def sha256_text(s: str):
-    return hashlib.sha256(s.encode('utf-8')).hexdigest()
 
 
 def sha256_file(path, chunk=1 << 20):
@@ -160,11 +158,6 @@ def digest(hashes: dict):
     return h.hexdigest()
 
 
-def rel_to(root, path):
-    try:
-        return Path(path).relative_to(Path(root)).as_posix()
-    except ValueError:
-        return Path(path).as_posix()
 
 
 # ---------------------------------------------------------------- 红线判定（多入口共用）
@@ -600,7 +593,6 @@ def write_result(key, name, findings, metrics=None, notes=None,
     return result
 
 
-_LEVEL_MARK = {OK: 'ok', WARN: 'warn', FAIL: 'fail', SKIP: 'skip'}
 
 
 def render_md(result):

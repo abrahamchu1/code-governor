@@ -54,10 +54,3 @@ def tr(zh, en=None):
     return zh
 
 
-def pl(n, word, plural=None):
-    """英文单复数。中文不需要，所以只在英文模板里用。"""
-    if LANG != EN:
-        return word
-    if n == 1:
-        return word
-    return plural or (word + 's')

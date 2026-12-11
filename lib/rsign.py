@@ -92,7 +92,6 @@ def sign(by, path=None):
 # 判据表（criteria.json）与红线清单结构不同：它没有 groups/sensitive，宪法正文在
 # rules + total_rules（元规则）+ practices + officers 里。摘要必须覆盖这四块，
 # 否则「签完又加了一条判据」这件事照样看不出来——而判据表的改动频率远高于红线。
-CRITERIA_FIELDS = ('rules', 'total_rules', 'practices', 'officers')
 # 条目上的记账字段：谁加的、哪天加的，属流水不属判据。改它不该动签名。
 CRITERIA_LEDGER = ('at', 'by')
 

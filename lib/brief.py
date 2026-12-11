@@ -445,7 +445,6 @@ def groups_of(target_key, cfg=None, redlines=None):
             out.append((gkey, group))
     return out
 
-AGENTS_MARK = '由治理器生成，勿手改'   # 英文模式下由 tr() 在 agents_block 里换掉  # i18n: ok
 BEGIN = '<!-- 治理器:begin'  # i18n: ok
 END = '<!-- 治理器:end -->'  # i18n: ok
 
